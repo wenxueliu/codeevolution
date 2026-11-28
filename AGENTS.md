@@ -142,7 +142,9 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
   `{{confirmation}}`、`{{options_detail}}`、`{{evidence}}`，`{{title}}` 必填。
 - **回测**：`adr backtest <draft-id>` 把 ADR 与当前代码证据（evidence 文件、仓库文件清单、
   最近提交）交给「回测」提示词，输出 verdict（consistent/partial/contradicted/
-  unverifiable）、confidence、理由与证据。
+  unverifiable）、confidence、理由与证据。提交表格的「回测」按行反馈：无草稿时点击给出
+  「先生成草稿」提示，运行中按钮显示「回测中...」，成功/失败（含模型返回非 JSON）都会在
+  表格上方显示内联结果或错误，不再出现点击后毫无反应的静默状态。
 - **人工审批**：`adr review <draft-id> --approve|--reject [--rating 1-5] [--comment]
   [--reviewer]`；审批后才允许 `adr export` 写入仓库 `docs/adr` 并重建索引（未审批返回 409）。
 - **精修与版本**：`adr edit <draft-id> --file refined.md [--title] [--editor] [--note]`

@@ -347,9 +347,12 @@ describe('ADR workbench integration', () => {
   it('keeps row actions aligned with the commit stage', async () => {
     const { wrapper } = await openWorkbench()
 
-    // pending → 生成 enabled, later stages disabled.
+    // pending → 生成 enabled; 回测 stays clickable so the click can explain
+    // that a draft must be generated first (no silent dead button).
     expect(wrapper.find('[data-testid="adr-commit-generate-sha-feat"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-testid="adr-commit-backtest-sha-feat"]').attributes('disabled')).toBeDefined()
+    const pendingBacktest = wrapper.find('[data-testid="adr-commit-backtest-sha-feat"]')
+    expect(pendingBacktest.attributes('disabled')).toBeUndefined()
+    expect(pendingBacktest.attributes('title')).toContain('需先生成 ADR 草稿')
 
     // generated → 回测 enabled, 生成 disabled.
     expect(wrapper.find('[data-testid="adr-commit-generate-sha-generated"]').attributes('disabled')).toBeDefined()
@@ -367,6 +370,60 @@ describe('ADR workbench integration', () => {
     expect(wrapper.find('[data-testid="adr-commit-row-sha-feat"]').text()).toContain('候选')
     expect(wrapper.find('[data-testid="adr-commit-row-sha-pending"]').text()).toContain('规则候选')
     expect(wrapper.find('[data-testid="adr-commit-row-sha-pending"]').text()).toContain('待 AI 分诊')
+    wrapper.unmount()
+  })
+
+  it('answers a backtest click with guidance when the commit has no draft', async () => {
+    const { wrapper, api } = await openWorkbench()
+
+    await wrapper.find('[data-testid="adr-commit-backtest-sha-feat"]').trigger('click')
+    await flushPromises()
+
+    expect(api.request.mock.calls.filter(([path]) => String(path).includes('/backtest'))).toHaveLength(0)
+    const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('请先在操作列点击「生成」')
+    wrapper.unmount()
+  })
+
+  it('shows a running label and the verdict after a commit backtest', async () => {
+    const { wrapper, api } = await openWorkbench()
+
+    let release
+    api.request.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ backtest: BACKTEST }) }))
+    await wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').text()).toContain('回测中...')
+    expect(wrapper.find('[data-testid="adr-commit-backtest-notice"]').text()).toContain('正在回测')
+
+    release()
+    await flushPromises()
+    const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
+    expect(notice.classes()).toContain('success')
+    expect(notice.text()).toContain('回测完成：部分一致 · 置信度 66%')
+    expect(wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').text()).toBe('回测')
+    wrapper.unmount()
+  })
+
+  it('surfaces a failed backtest instead of staying silent', async () => {
+    const { wrapper, api } = await openWorkbench()
+
+    const failedBacktest = {
+      status: 'failed', verdict: '', confidence: null, reasons: [], evidence: [],
+      recommendation: '', error_message: '模型输出不是合法 JSON',
+      prompt_text: '', prompt_rendered: '', raw_response: '', duration_ms: 12,
+      created_at: '2026-11-25T00:00:00Z',
+    }
+    api.request.mockImplementationOnce(async path => (
+      path === '/api/adr/drafts/d1/backtest' ? { backtest: failedBacktest } : {}
+    ))
+    await wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').trigger('click')
+    await flushPromises()
+
+    const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
+    expect(notice.classes()).toContain('error')
+    expect(notice.text()).toContain('回测失败')
+    expect(notice.text()).toContain('模型输出不是合法 JSON')
     wrapper.unmount()
   })
 

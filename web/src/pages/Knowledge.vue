@@ -340,6 +340,7 @@
                     ><span>{{ option.label }}</span><span class="adr-stage-chip-count">{{ option.count }}</span></button>
                   </div>
                   <p v-if="adrCommitsError" class="explanation-error" data-testid="adr-commits-error">{{ adrCommitsError }}</p>
+                  <p v-if="adrBacktestNotice && adrBacktestNotice.source === 'commit'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-commit-backtest-notice">{{ adrBacktestNotice.text }}<button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button></p>
                   <div v-if="adrVisibleCommits.length" class="table-wrap">
                     <table data-testid="adr-commit-table">
                       <thead><tr>
@@ -402,7 +403,7 @@
                             >{{ adrOverridingSha === commit.sha ? t('处理中...') : t('恢复跳过') }}</button>
                             <button v-if="commit.draft_id" class="secondary sm" type="button" :data-testid="`adr-commit-view-${commit.sha}`" @click="viewAdrCommit(commit)">{{ t('查看') }}</button>
                             <button v-if="commit.draft_id" class="secondary sm" type="button" :disabled="!adrCommitEditable(commit) || adrEditSaving" :title="adrCommitEditable(commit) ? '' : t('已导出的 ADR 不能编辑；如需修改请重新生成草稿')" :data-testid="`adr-commit-edit-${commit.sha}`" @click="editAdrCommit(commit)">{{ t('编辑') }}</button>
-                            <button class="secondary sm" type="button" :disabled="adrCommitBacktestDisabled(commit)" :data-testid="`adr-commit-backtest-${commit.sha}`" @click="backtestAdrCommit(commit)">{{ t('回测') }}</button>
+                            <button class="secondary sm" type="button" :disabled="adrCommitBacktestDisabled(commit)" :title="adrCommitBacktestTitle(commit)" :data-testid="`adr-commit-backtest-${commit.sha}`" @click="backtestAdrCommit(commit)">{{ adrBacktestingId && adrBacktestingId === commit.draft_id ? t('回测中...') : t('回测') }}</button>
                             <button class="secondary sm" type="button" :disabled="adrCommitReviewDisabled(commit)" :data-testid="`adr-commit-review-${commit.sha}`" @click="reviewAdrCommit(commit)">{{ t('审批') }}</button>
                             <button class="secondary sm" type="button" :disabled="adrCommitExportDisabled(commit)" :title="adrCommitExportTitle(commit)" :data-testid="`adr-commit-export-${commit.sha}`" @click="exportAdrCommit(commit)">{{ t('导出') }}</button>
                             <button v-if="commit.draft_id" class="secondary sm danger" type="button" :disabled="adrDeletingId === commit.draft_id" :data-testid="`adr-commit-delete-${commit.sha}`" @click="deleteAdrCommit(commit)">{{ adrDeletingId === commit.draft_id ? t('删除中...') : t('删除') }}</button>
@@ -501,6 +502,7 @@
                 <button class="secondary sm" :disabled="adrDraftsLoading" @click="loadAdrDrafts">{{ adrDraftsLoading ? t('加载中...') : t('刷新') }}</button>
               </div>
               <p v-if="adrDraftsError" class="explanation-error">{{ adrDraftsError }}</p>
+              <p v-if="adrBacktestNotice && adrBacktestNotice.source === 'draft'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-draft-backtest-notice">{{ adrBacktestNotice.text }}<button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button></p>
               <div v-if="adrOtherDrafts.length" class="table-wrap">
                 <table data-testid="adr-other-drafts-table">
                   <thead><tr><th>{{ t('标题') }}</th><th>{{ t('状态') }}</th><th>{{ t('来源') }}</th><th>{{ t('生成时间') }}</th><th>{{ t('回测') }}</th><th>{{ t('审批') }}</th><th>{{ t('操作') }}</th></tr></thead>
@@ -1240,7 +1242,7 @@ export default {
       adrOverridingSha: '',
       adrDrafts: [], adrDraftsLoading: false, adrDraftsError: '',
       adrExportingId: '', adrDeletingId: '', adrExportState: { id: '', path: '', error: '' },
-      adrDetail: null, adrDetailLoading: false, adrDetailError: '', adrBacktestingId: '', adrBacktestError: '',
+      adrDetail: null, adrDetailLoading: false, adrDetailError: '', adrBacktestingId: '', adrBacktestError: '', adrBacktestNotice: null,
       adrReviewRating: null, adrReviewComment: '', adrReviewReviewer: '', adrReviewing: false, adrReviewError: '', adrReviewNotice: '',
       adrEditing: false, adrEditMarkdown: '', adrEditTitle: '', adrEditEditor: '', adrEditNote: '',
       adrEditSaving: false, adrEditError: '', adrRevisionPreview: null,
@@ -1624,7 +1626,7 @@ export default {
         this.adrCommitCounts = {}; this.adrCommitProgress = null; this.adrStageFilter = ''; this.adrCommitsSeq += 1
         this.adrScanRunning = false; this.adrSelectedCommitShas = []; this.adrGeneratingSha = ''
         this.adrDrafts = []; this.adrDraftsError = ''; this.adrDetail = null; this.adrDetailError = ''
-        this.adrBacktestingId = ''; this.adrBacktestError = ''
+        this.adrBacktestingId = ''; this.adrBacktestError = ''; this.adrBacktestNotice = null
         this.adrReviewRating = null; this.adrReviewComment = ''; this.adrReviewReviewer = ''; this.adrReviewing = false; this.adrReviewError = ''; this.adrReviewNotice = ''
         this.adrEditing = false; this.adrEditMarkdown = ''; this.adrEditTitle = ''; this.adrEditEditor = ''; this.adrEditNote = ''
         this.adrEditSaving = false; this.adrEditError = ''; this.adrRevisionPreview = null
@@ -1815,7 +1817,48 @@ export default {
       return Boolean(commit?.draft_id) && ['generated', 'backtested'].includes(this.adrCommitStageKey(commit?.stage))
     },
     adrCommitBacktestDisabled(commit) {
-      return !this.adrCommitCanBacktest(commit) || this.adrBacktestingId === commit.draft_id
+      if (!commit) return true
+      if (this.adrBacktestingId && this.adrBacktestingId === commit.draft_id) return true
+      // A row without a draft keeps responding to the click with guidance
+      // ("generate a draft first") instead of being a dead, unexplained button.
+      if (!commit.draft_id) return false
+      return !this.adrCommitCanBacktest(commit)
+    },
+    adrCommitBacktestTitle(commit) {
+      if (!commit) return ''
+      if (this.adrBacktestingId && this.adrBacktestingId === commit.draft_id) return this.t('回测进行中...')
+      if (!commit.draft_id) return this.t('回测前需先生成 ADR 草稿；点击可查看下一步操作')
+      const stage = this.adrCommitStageKey(commit.stage)
+      if (stage === 'exported') return this.t('已导出的 ADR 不能再回测；如需重新验证请删除草稿后重新生成')
+      if (stage === 'approved' || stage === 'rejected') return this.t('已审批的 ADR 不能再回测；如需重新验证请编辑草稿后再审批')
+      if (stage === 'generated' || stage === 'backtested') return this.t('对当前草稿运行代码回测')
+      return this.t('当前状态「{stage}」不支持回测', { stage: this.adrCommitStageLabel(stage) })
+    },
+    adrBacktestNoticeFor(backtest, source, draftId) {
+      const base = { source, draftId: draftId || '' }
+      if (!backtest) return { ...base, tone: 'error', text: this.t('回测没有返回结果，请重试') }
+      if (backtest.status === 'failed') {
+        return {
+          ...base,
+          draftId: '',
+          tone: 'error',
+          text: this.t('回测失败：{message}', { message: backtest.error_message || this.t('模型未返回有效结果，请重试') }),
+        }
+      }
+      if (backtest.verdict) {
+        const percent = this.adrBacktestConfidencePercent(backtest)
+        return {
+          ...base,
+          tone: backtest.verdict === 'contradicted' ? 'warn' : 'success',
+          text: this.t('回测完成：{verdict} · 置信度 {percent}%', { verdict: this.adrBacktestVerdictText(backtest.verdict), percent }),
+        }
+      }
+      return {
+        ...base,
+        draftId: '',
+        tone: 'info',
+        text: this.t('回测状态：{status}', { status: this.adrBacktestStatusText(backtest.status) || '-' }),
+      }
     },
     adrCommitReviewDisabled(commit) {
       return this.adrCommitStageKey(commit?.stage) !== 'backtested' || !commit?.draft_id
@@ -2049,8 +2092,15 @@ export default {
       }
     },
     backtestAdrCommit(commit) {
-      if (!commit?.draft_id || this.adrCommitBacktestDisabled(commit)) return
-      return this.runAdrBacktestForDraft({ id: commit.draft_id, backtest: commit.backtest })
+      if (!commit || this.adrCommitBacktestDisabled(commit)) return
+      if (!commit.draft_id) {
+        this.adrBacktestNotice = {
+          source: 'commit', tone: 'info', draftId: '',
+          text: this.t('该提交还没有 ADR 草稿，无法回测。请先在操作列点击「生成」，生成成功后再运行回测。'),
+        }
+        return
+      }
+      return this.runAdrBacktestForDraft({ id: commit.draft_id, backtest: commit.backtest }, 'commit')
     },
     reviewAdrCommit(commit) {
       if (!commit?.draft_id || this.adrCommitReviewDisabled(commit)) return
@@ -2505,22 +2555,31 @@ export default {
         this.adrBacktestingId = ''
       }
     },
-    async runAdrBacktestForDraft(draft) {
+    async runAdrBacktestForDraft(draft, source = 'draft') {
       if (!draft?.id || this.adrBacktestingId) return
       this.adrBacktestingId = draft.id
       this.adrBacktestError = ''
+      this.adrBacktestNotice = { source, tone: 'info', draftId: '', text: this.t('正在回测，请稍候...') }
       try {
         const data = await this.$api.request(`/api/adr/drafts/${encodeURIComponent(draft.id)}/backtest`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ force: Boolean(draft.backtest) }),
         })
+        const backtest = data?.backtest || null
         if (this.adrDetail?.draft?.id === draft.id) {
-          this.adrDetail = { ...this.adrDetail, backtest: data?.backtest || null }
+          this.adrDetail = { ...this.adrDetail, backtest }
         }
+        this.adrBacktestNotice = this.adrBacktestNoticeFor(backtest, source, draft.id)
         await Promise.all([this.loadAdrDrafts(), this.loadAdrCommits()])
       } catch (err) {
         this.adrBacktestError = this.adrErrorMessage(err, '运行 ADR 回测失败')
+        this.adrBacktestNotice = {
+          source,
+          tone: 'error',
+          draftId: '',
+          text: this.t('回测失败：{message}', { message: this.adrBacktestError }),
+        }
       } finally {
         this.adrBacktestingId = ''
       }
@@ -3543,6 +3602,11 @@ td code { color: #666; word-break: break-all; }
 .adr-actions button { border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
 .adr-file-note { margin: 0; color: #2a6496; font-size: 11px; }
 .adr-success { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #bfe5cd; border-radius: 6px; background: #eef9f2; color: #23764a; font-size: 12px; }
+.adr-backtest-notice { margin: 9px 0; padding: 8px 12px; border: 1px solid #d8dee9; border-radius: 6px; background: #f5f7fb; color: #333; font-size: 12px; }
+.adr-backtest-notice.success { border-color: #bfe5cd; background: #eef9f2; color: #23764a; }
+.adr-backtest-notice.warn { border-color: #ffe6a3; background: #fff8e1; color: #795c12; }
+.adr-backtest-notice.error { border-color: #f0c4cd; background: #fdf0f3; color: #b8324a; }
+.adr-backtest-notice .link-button { margin-left: 6px; }
 .adr-success .link-button { margin-left: 6px; }
 .adr-batch-note { margin: 6px 0 0; color: #555; }
 .adr-member { color: #666; font-size: 11px; }
