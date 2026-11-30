@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS adr_agent_settings (
     max_concurrency INTEGER NOT NULL DEFAULT 2,
     fallback_to_prompt INTEGER NOT NULL DEFAULT 1,
     write_report INTEGER NOT NULL DEFAULT 1,
+    native_tools INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
 
@@ -305,6 +306,14 @@ class AdrStore:
         backtest_columns = {
             row["name"] for row in self._connection.execute("PRAGMA table_info(adr_backtests)")
         }
+        agent_columns = {
+            row["name"] for row in self._connection.execute("PRAGMA table_info(adr_agent_settings)")
+        }
+        if "native_tools" not in agent_columns:
+            with self._connection:
+                self._connection.execute(
+                    "ALTER TABLE adr_agent_settings ADD COLUMN native_tools INTEGER NOT NULL DEFAULT 1"
+                )
         backtest_additions = {
             "mode": "TEXT NOT NULL DEFAULT 'prompt'",
             "run_id": "TEXT NOT NULL DEFAULT ''",
@@ -1098,6 +1107,7 @@ class AdrStore:
             "max_concurrency": 2,
             "fallback_to_prompt": True,
             "write_report": True,
+            "native_tools": True,
             "updated_at": "",
         }
         if row is None:
@@ -1105,6 +1115,7 @@ class AdrStore:
         data = {**defaults, **dict(row)}
         data["fallback_to_prompt"] = bool(data.get("fallback_to_prompt"))
         data["write_report"] = bool(data.get("write_report"))
+        data["native_tools"] = bool(data.get("native_tools"))
         return data
 
     @_synchronized
@@ -1119,6 +1130,7 @@ class AdrStore:
             "max_concurrency",
             "fallback_to_prompt",
             "write_report",
+            "native_tools",
         ):
             if key in fields and fields[key] is not None:
                 merged[key] = fields[key]
@@ -1131,13 +1143,14 @@ class AdrStore:
         merged["max_concurrency"] = max(1, min(int(merged.get("max_concurrency") or 2), 8))
         merged["fallback_to_prompt"] = bool(merged.get("fallback_to_prompt"))
         merged["write_report"] = bool(merged.get("write_report"))
+        merged["native_tools"] = bool(merged.get("native_tools"))
         merged["updated_at"] = _now()
         with self._connection:
             self._connection.execute(
                 """INSERT INTO adr_agent_settings
                    (id, runner, command, timeout_seconds, idle_timeout_seconds,
-                    max_concurrency, fallback_to_prompt, write_report, updated_at)
-                   VALUES ('default',?,?,?,?,?,?,?,?)
+                    max_concurrency, fallback_to_prompt, write_report, native_tools, updated_at)
+                   VALUES ('default',?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
                      runner=excluded.runner,
                      command=excluded.command,
@@ -1146,6 +1159,7 @@ class AdrStore:
                      max_concurrency=excluded.max_concurrency,
                      fallback_to_prompt=excluded.fallback_to_prompt,
                      write_report=excluded.write_report,
+                     native_tools=excluded.native_tools,
                      updated_at=excluded.updated_at""",
                 (
                     merged["runner"],
@@ -1155,6 +1169,7 @@ class AdrStore:
                     merged["max_concurrency"],
                     int(merged["fallback_to_prompt"]),
                     int(merged["write_report"]),
+                    int(merged["native_tools"]),
                     merged["updated_at"],
                 ),
             )

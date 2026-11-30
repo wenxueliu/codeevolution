@@ -763,7 +763,9 @@
                     <div class="adr-agent-settings-flags">
                       <label class="adr-check"><input v-model="adrAgentSettingsForm.fallback_to_prompt" type="checkbox" data-testid="adr-agent-fallback-to-prompt" /> <span>{{ t('Agent 不可用时回落到提示词回测') }}</span></label>
                       <label class="adr-check"><input v-model="adrAgentSettingsForm.write_report" type="checkbox" data-testid="adr-agent-write-report" /> <span>{{ t('写入回测报告文件') }}</span></label>
+                      <label class="adr-check"><input v-model="adrAgentSettingsForm.native_tools" type="checkbox" data-testid="adr-agent-native-tools" /> <span>{{ t('使用原生读取工具（Read/Grep/Glob）') }}</span></label>
                     </div>
+                    <p class="prompt-hint">{{ t('开启原生工具后任务书只用 CLI 做代码图查询与结果提交；关闭后改用 adr agent read/search/git。') }}</p>
                     <div class="api-prompt-actions">
                       <button class="secondary sm" type="button" :disabled="adrAgentSettingsSaving" data-testid="adr-agent-save" @click="saveAdrAgentSettings">{{ adrAgentSettingsSaving ? t('保存中...') : t('保存 Agent 设置') }}</button>
                     </div>
@@ -1296,7 +1298,7 @@ export default {
       adrAgentRun: null, adrAgentStartingDraftId: '', adrAgentSource: '', adrAgentDraftId: '', adrAgentStartedAt: 0,
       adrAgentElapsed: 0, adrAgentPollTimer: null, adrAgentRequestInFlight: false, adrAgentCancelling: false,
       adrAgentSettings: null, adrAgentSettingsSaving: false, adrAgentSettingsError: '', adrAgentSettingsNotice: '',
-      adrAgentSettingsForm: { runner: 'dsh', command: '', timeout_seconds: 600, fallback_to_prompt: true, write_report: true },
+      adrAgentSettingsForm: { runner: 'dsh', command: '', timeout_seconds: 600, fallback_to_prompt: true, write_report: true, native_tools: true },
       adrReviewRating: null, adrReviewComment: '', adrReviewReviewer: '', adrReviewing: false, adrReviewError: '', adrReviewNotice: '',
       adrEditing: false, adrEditMarkdown: '', adrEditTitle: '', adrEditEditor: '', adrEditNote: '',
       adrEditSaving: false, adrEditError: '', adrRevisionPreview: null,
@@ -2896,6 +2898,7 @@ export default {
         timeout_seconds: Number(data.timeout_seconds) || 600,
         fallback_to_prompt: Boolean(data.fallback_to_prompt),
         write_report: Boolean(data.write_report),
+        native_tools: Boolean(data.native_tools),
       }
     },
     async loadAdrAgentSettings() {
@@ -2923,6 +2926,7 @@ export default {
             timeout_seconds: Number(form.timeout_seconds) || 600,
             fallback_to_prompt: Boolean(form.fallback_to_prompt),
             write_report: Boolean(form.write_report),
+            native_tools: Boolean(form.native_tools),
           }),
         })
         this.applyAdrAgentSettings(data)

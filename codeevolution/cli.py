@@ -504,6 +504,7 @@ def cmd_adr(args):
                         or getattr(args, "idle_timeout_seconds", None) is not None
                         or getattr(args, "fallback_to_prompt", None) is not None
                         or getattr(args, "write_report", None) is not None
+                        or getattr(args, "native_tools", None) is not None
                     ):
                         fields = {}
                         for key, attribute in (
@@ -513,6 +514,7 @@ def cmd_adr(args):
                             ("idle_timeout_seconds", "idle_timeout_seconds"),
                             ("fallback_to_prompt", "fallback_to_prompt"),
                             ("write_report", "write_report"),
+                            ("native_tools", "native_tools"),
                         ):
                             value = getattr(args, attribute, None)
                             if value is not None:
@@ -2117,6 +2119,10 @@ def main():
     )
     agent_config.add_argument(
         "--write-report", action=argparse.BooleanOptionalAction, default=None
+    )
+    agent_config.add_argument(
+        "--native-tools", action=argparse.BooleanOptionalAction, default=None,
+        help="Let the agent read the repo with its native tools instead of adr agent read/search",
     )
     agent_config.add_argument("--json", action="store_true")
     agent_config.set_defaults(handler=cmd_adr)

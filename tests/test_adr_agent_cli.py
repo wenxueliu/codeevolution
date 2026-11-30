@@ -199,11 +199,14 @@ def test_agent_config_cli_round_trip(tmp_path):
             "--timeout-seconds",
             "90",
             "--no-write-report",
+            "--no-native-tools",
             "--json",
         ).stdout
     )
     assert saved["runner"] == "claude"
     assert saved["timeout_seconds"] == 90
     assert saved["write_report"] is False
+    assert saved["native_tools"] is False
     shown = json.loads(_run(data, "adr", "agent", "config", "--json").stdout)
     assert shown["runner"] == "claude"
+    assert shown["native_tools"] is False

@@ -239,6 +239,7 @@ class AdrAgentSettingsRequest(BaseModel):
     max_concurrency: int | None = Field(default=None, ge=1, le=8)
     fallback_to_prompt: bool | None = None
     write_report: bool | None = None
+    native_tools: bool | None = None
 
 
 class AdrGenerationRequest(BaseModel):

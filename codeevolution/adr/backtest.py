@@ -722,6 +722,39 @@ class BacktestService:
             indent=2,
         )
         adr_markdown = draft.get("markdown") or ""
+        native_tools = bool(settings.get("native_tools", True))
+        if native_tools:
+            read_rule = (
+                "3. 使用你自带的代码读取/搜索工具检查仓库（Claude 的 Read/Grep/Glob、"
+                "DSH 的读取/搜索工具，或 Bash 的 sed/grep）；不要一次读取整个大文件，"
+                "先用搜索定位再按行读取。"
+            )
+            read_note = (
+                "读取仓库优先使用你的原生工具；代码图与调用关系必须使用下面的 "
+                "`adr agent graph`；结果提交必须使用 `write`/`fail`。"
+            )
+            query_commands = f"""{cli} adr agent context --run-id {run_id} --json
+{cli} adr agent graph   --run-id {run_id} --action symbol|callers|callees|file --value <name-or-path> --json"""
+            workflow_extra = (
+                "3. 用原生 Grep/Read（或 Bash 的 sed/grep）定位实现与反向证据；"
+                "调用关系、符号定义用 `adr agent graph`；"
+                "需要看提交时用原生 Bash 执行 `git log/show/blame`，输出大时加 "
+                "`--stat` 或限制条数。"
+            )
+        else:
+            read_rule = (
+                "3. 只能通过下面的 CLI 读取仓库；所有结论必须能对应到 `path:line` 证据。"
+            )
+            read_note = "所有仓库读取都要走下面的 CLI；结果提交使用 `write`/`fail`。"
+            query_commands = f"""{cli} adr agent context --run-id {run_id} --json
+{cli} adr agent read    --run-id {run_id} --path <repo-relative-path> [--start 1 --end 120] --json
+{cli} adr agent search  --run-id {run_id} --query "<text>" [--glob '*.py'] [--regex] [--max 50] --json
+{cli} adr agent git     --run-id {run_id} --action log|show|diff|blame [--ref HEAD] [--path <path>] --json
+{cli} adr agent graph   --run-id {run_id} --action symbol|callers|callees|file --value <name-or-path> --json"""
+            workflow_extra = (
+                "3. 用 `search` 定位、`read` 查看实现、`git` 查看引入/回退提交、"
+                "`graph` 查符号与调用关系。"
+            )
         return f"""# ADR 回测任务（run {run_id}）
 
 你是 CodeEvolution 的 ADR 回测 Agent。你的任务不是改写 ADR，而是**用真实代码证据**
@@ -745,19 +778,18 @@ class BacktestService:
 
 1. 必须实际调用工具检查代码、git 历史或代码图；**不得只根据 ADR 文本推断**。
 2. 不得修改仓库文件、不得写数据库、不得执行测试或构建。
-3. 只能通过下面的 CLI 读取仓库；所有结论必须能对应到 `path:line` 证据。
+{read_rule}
 4. 结束时必须调用 `write` 提交；失败则调用 `fail`。不要打印 result.json 全文。
+5. 证据路径必须使用仓库相对路径，且文件当前必须存在。
 
 ## 可用命令
+
+{read_note}
 
 查询（全部输出 JSON）：
 
 ```bash
-{cli} adr agent context --run-id {run_id} --json
-{cli} adr agent read    --run-id {run_id} --path <repo-relative-path> [--start 1 --end 120] --json
-{cli} adr agent search  --run-id {run_id} --query "<text>" [--glob '*.py'] [--regex] [--max 50] --json
-{cli} adr agent git     --run-id {run_id} --action log|show|diff|blame [--ref HEAD] [--path <path>] --json
-{cli} adr agent graph   --run-id {run_id} --action symbol|callers|callees|file --value <name-or-path> --json
+{query_commands}
 ```
 
 提交：
@@ -771,8 +803,7 @@ class BacktestService:
 
 1. `context` 读取草稿、上一次回测和生成时命中的证据文件。
 2. 把 ADR 拆成 2-6 条可验证的声明（例如“网关已迁移到 Rust”）。
-3. 用 `graph` 定位相关符号与调用关系，用 `read` 查看实现，用 `search` 找反向证据，
-   用 `git` 查看引入/回退该实现的提交。
+{workflow_extra}
 4. 逐条判定 `supported / contradicted / unverified`，汇总成 verdict 与 confidence：
    - 所有关键声明都有当前代码支撑 → `consistent`（建议 ≥0.8）
    - 部分实现或部分无法验证 → `partial`

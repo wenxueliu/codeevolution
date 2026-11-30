@@ -564,6 +564,7 @@ describe('ADR workbench integration', () => {
     await wrapper.find('[data-testid="adr-agent-timeout"]').setValue('900')
     await wrapper.find('[data-testid="adr-agent-fallback-to-prompt"]').setValue(false)
     await wrapper.find('[data-testid="adr-agent-write-report"]').setValue(false)
+    await wrapper.find('[data-testid="adr-agent-native-tools"]').setValue(false)
     await wrapper.find('[data-testid="adr-agent-save"]').trigger('click')
     await flushPromises()
 
@@ -576,6 +577,7 @@ describe('ADR workbench integration', () => {
       timeout_seconds: 900,
       fallback_to_prompt: false,
       write_report: false,
+      native_tools: false,
     })
     expect(agent.settings.runner).toBe('custom')
     expect(wrapper.find('[data-testid="adr-agent-settings-notice"]').text()).toContain('已保存回测 Agent 设置')

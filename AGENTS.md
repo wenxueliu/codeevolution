@@ -143,9 +143,12 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
   `{{context}}`、`{{drivers}}`、`{{options}}`、`{{outcome}}`、`{{consequences}}`、
   `{{confirmation}}`、`{{options_detail}}`、`{{evidence}}`，`{{title}}` 必填。
 - **回测（Agent 优先）**：`adr backtest <draft-id> --mode agent`（默认）为每个草稿创建
-  一条持久化的 `adr_backtest_runs`，由后台 worker 启动带工具的 Agent 子进程；Agent 通过
-  `adr agent context/read/search/git/graph` 读取仓库（`.codegraph/codegraph.db` 可用时优先
-  查代码图），把结构化结果写入 run 工作区的 `result.json`，再调用 `adr agent write` 提交。
+  一条持久化的 `adr_backtest_runs`，由后台 worker 启动带工具的 Agent 子进程。默认
+  `native_tools=true`：Agent 用自带的 Read/Grep/Glob（或 Bash）直接读仓库，只用
+  `adr agent context` 引导、`adr agent graph` 查代码图（`.codegraph/codegraph.db`）、
+  `adr agent write/fail` 提交；关闭 `native_tools` 后任务书改用
+  `adr agent read/search/git` 这套受控 CLI（为只有 shell 的自定义 runner 保留）。结构化结果
+  写入 run 工作区的 `result.json`，再调用 `adr agent write` 提交。
   服务端校验 schema v2、证据路径必须位于仓库内且行号有效，然后：
   1. 写入 `adr_backtests`（verdict/confidence/reasons/evidence/claims/contradictions/
      checked/limitations，`mode=agent`、`run_id`）；
@@ -155,7 +158,7 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
      并在导出 frontmatter 的 `provenance.backtest` 记录 verdict/confidence/run_id/report。
   Runner 支持 `dsh`（默认 `dsh headless`）、`claude`、`codex` 与自定义命令，可用
   `adr agent config` 或 `GET/PUT /api/adr/agent-settings` 配置；超时（默认 600s）、空闲超时
-  （180s）、并发、失败回落提示词模式、是否写报告均可配置。Web 提交表格的「回测」走异步
+  （180s）、并发、失败回落提示词模式、是否写报告、是否使用原生读取工具均可配置。Web 提交表格的「回测」走异步
   run：显示「回测中...」、已耗时、取消与日志入口；无草稿时点击给出「先生成草稿」提示，
   失败/取消不再静默。
 - **提示词回测（兼容）**：`adr backtest <draft-id> --mode prompt` 保留原来的一次性提示词

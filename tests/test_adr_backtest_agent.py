@@ -177,6 +177,12 @@ def test_agent_backtest_syncs_adr_section_report_and_export(tmp_path):
         assert payload["backtest"]["report_path"].startswith("docs/adr/backtests/")
         assert (repo / payload["backtest"]["report_path"]).is_file()
 
+        task = Path(payload["run"]["task_path"]).read_text(encoding="utf-8")
+        assert "使用你自带的代码读取/搜索工具" in task
+        assert "adr agent graph" in task
+        assert "adr agent read" not in task
+        assert "adr agent search" not in task
+
         updated = client.get(f"/api/adr/drafts/{draft['id']}").json()["draft"]
         assert "<!-- codeevolution:backtest:start -->" in updated["markdown"]
         assert "支付适配器已经在代码中实现" in updated["markdown"]
@@ -255,18 +261,46 @@ def test_agent_backtest_falls_back_to_prompt_when_runner_missing(tmp_path):
         assert payload["backtest"]["mode"] == "prompt"
 
 
+def test_agent_backtest_cli_tools_mode_lists_read_and_search(tmp_path):
+    _repo, _store, _service, draft, agent_script, client = _setup(tmp_path, VALID_RESULT)
+    with client:
+        response = client.put(
+            "/api/adr/agent-settings",
+            json={
+                "runner": "custom",
+                "command": f"{sys.executable} {agent_script}",
+                "timeout_seconds": 60,
+                "fallback_to_prompt": False,
+                "write_report": False,
+                "native_tools": False,
+            },
+        )
+        assert response.status_code == 200
+        payload = _run_backtest(client, draft["id"])
+        task = Path(payload["run"]["task_path"]).read_text(encoding="utf-8")
+        assert "只能通过下面的 CLI 读取仓库" in task
+        assert "adr agent read" in task
+        assert "adr agent search" in task
+
+
 def test_agent_settings_round_trip(tmp_path):
     _repo, _store, _service, _draft, _agent_script, client = _setup(tmp_path, VALID_RESULT)
     with client:
         response = client.put(
             "/api/adr/agent-settings",
-            json={"runner": "claude", "timeout_seconds": 120, "write_report": False},
+            json={
+                "runner": "claude",
+                "timeout_seconds": 120,
+                "write_report": False,
+                "native_tools": False,
+            },
         )
         assert response.status_code == 200
         payload = response.json()
         assert payload["runner"] == "claude"
         assert payload["timeout_seconds"] == 120
         assert payload["write_report"] is False
+        assert payload["native_tools"] is False
         assert "available_runners" in payload
 
 def test_agent_backtest_can_be_cancelled(tmp_path):
