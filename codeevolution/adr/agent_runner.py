@@ -47,7 +47,7 @@ PRESET_COMMANDS: dict[str, list[str]] = {
         "--add-dir",
         "{repo}",
         "--allowedTools",
-        "Bash,Read,Grep,Glob",
+        "Bash,Read,Grep,Glob,Write",
     ],
     # Codex exec reads the prompt from stdin when ``-`` is used.
     "codex": [
@@ -56,9 +56,9 @@ PRESET_COMMANDS: dict[str, list[str]] = {
         "--json",
         "--sandbox",
         "workspace-write",
+        "--skip-git-repo-check",
         "--cd",
         "{workspace}",
-        "-",
     ],
 }
 
@@ -75,6 +75,7 @@ class AgentOutcome:
     idle_timed_out: bool
     duration_ms: int
     log_truncated: bool = False
+    argv: list[str] | None = None
 
 
 def runner_available(runner: str) -> bool:
@@ -263,6 +264,7 @@ class AgentProcess:
             idle_timed_out=idle_timed_out,
             duration_ms=duration_ms,
             log_truncated=self._log_truncated,
+            argv=list(self.argv),
         )
 
     def run(self) -> AgentOutcome:

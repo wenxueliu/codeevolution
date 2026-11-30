@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import shlex
 import sys
 import threading
 import time
@@ -60,6 +61,17 @@ MAX_TASK_CHARS = 60_000
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _elapsed_ms(run: dict[str, Any]) -> int:
+    started = str(run.get("started_at") or run.get("created_at") or "")
+    if not started:
+        return 0
+    try:
+        start = datetime.fromisoformat(started)
+    except ValueError:
+        return 0
+    return max(0, int((datetime.now(timezone.utc) - start).total_seconds() * 1000))
 
 
 def _tail(path: Path, lines: int = 200) -> str:
@@ -331,6 +343,13 @@ class BacktestService:
             with self._lock:
                 self._processes.pop(run_id, None)
 
+        if outcome.argv:
+            self.store.update_backtest_run(
+                run_id,
+                command=" ".join(shlex.quote(item) for item in outcome.argv),
+                exit_code=outcome.exit_code,
+                duration_ms=max(outcome.duration_ms, _elapsed_ms(run)),
+            )
         current = self.store.get_backtest_run(run_id) or run
         if current["status"] in RUN_TERMINAL:
             return current
@@ -440,7 +459,9 @@ class BacktestService:
         raw = raw_text or json.dumps(payload, ensure_ascii=False)
         created_at = _now()
         model = str(result.get("agent", {}).get("model") or "")
-        duration_ms = int(result.get("agent", {}).get("duration_ms") or 0)
+        duration_ms = max(
+            int(result.get("agent", {}).get("duration_ms") or 0), _elapsed_ms(run)
+        )
         previous = self.store.get_backtest(draft["id"]) or {}
         record = self.store.upsert_backtest(
             {

@@ -2824,13 +2824,14 @@ export default {
         const cancelled = run?.status === 'cancelled'
         const fallbackMessage = cancelled ? this.t('已取消') : this.t('Agent 未返回结果，请重试')
         const message = run?.error_message || fallbackMessage
+        const cancelledText = !message || message === this.t('已取消')
+          ? this.t('回测已取消')
+          : this.t('回测已取消：{message}', { message })
         this.adrBacktestNotice = {
           source,
           tone: 'error',
           draftId: '',
-          text: cancelled
-            ? this.t('回测已取消：{message}', { message })
-            : this.t('回测失败：{message}', { message }),
+          text: cancelled ? cancelledText : this.t('回测失败：{message}', { message }),
           agentRunId: run?.id || '',
           agentDraftId: draftId,
           agentLog: log || this.adrBacktestNotice?.agentLog || '',

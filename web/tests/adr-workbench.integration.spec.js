@@ -525,7 +525,7 @@ describe('ADR workbench integration', () => {
     expect(cancelCall.method).toBe('POST')
     const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
     expect(notice.classes()).toContain('error')
-    expect(notice.text()).toContain('回测已取消：已取消')
+    expect(notice.text()).toContain('回测已取消')
     expect(wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').text()).toBe('回测')
     wrapper.unmount()
   })

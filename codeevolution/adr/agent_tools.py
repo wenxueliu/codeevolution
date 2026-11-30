@@ -208,7 +208,9 @@ def git_query(
                 )
         return {"commits": commits, "truncated": len(output) >= MAX_GIT_CHARS}
     if action == "show":
-        output = _git(repo_root, "show", "--stat", "--format=%H%n%an%n%aI%n%s", ref)
+        output = _git(
+            repo_root, "show", "--patch", "--stat", "--format=%H%n%an%n%aI%n%s", ref
+        )
         return {"ref": ref, "output": output[:MAX_GIT_CHARS], "truncated": len(output) > MAX_GIT_CHARS}
     if action == "diff":
         base = f"{ref}^"
