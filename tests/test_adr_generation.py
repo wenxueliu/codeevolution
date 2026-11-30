@@ -796,11 +796,11 @@ def test_edit_draft_creates_revision_and_resets_review(tmp_path):
 
     with client:
         draft = _generate(client, {"kind": "text", "text": "精修测试"})["draft"]
+        client.post(f"/api/adr/drafts/{draft['id']}/backtest")
         client.post(
             f"/api/adr/drafts/{draft['id']}/review",
             json={"action": "approve", "rating": 5, "comment": "初版可用", "reviewer": "alice"},
         )
-        client.post(f"/api/adr/drafts/{draft['id']}/backtest")
         detail = client.get(f"/api/adr/drafts/{draft['id']}").json()
         assert detail["draft"]["review_status"] == "approved"
         assert detail["backtest"]["status"] == "ready"

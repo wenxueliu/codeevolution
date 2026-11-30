@@ -46,7 +46,7 @@ PLACEHOLDER_MARKERS = (
     'chosen option: ""',
     "<!-- describe the context",
 )
-SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", "template", "templates"}
+SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", "template", "templates", "backtests"}
 SKIP_NAMES = {"index.md", "readme.md"}
 INDEX_HEADER = "# Architecture Decision Records"
 _MAX_RECORDS = 200

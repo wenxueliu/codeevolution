@@ -79,6 +79,22 @@ const COMMIT_COUNTS = {
 
 const COMMIT_PROGRESS = { total: 4, processed: 1, active: 0, percent: 25 }
 
+const AGENT_SETTINGS = {
+  runner: 'dsh', command: '', timeout_seconds: 600, idle_timeout_seconds: 180,
+  max_concurrency: 2, fallback_to_prompt: true, write_report: true,
+  available_runners: { dsh: true, claude: false, codex: false, custom: true },
+  cli: 'codeevolution',
+}
+
+function agentRunFixture(overrides = {}) {
+  return {
+    id: 'run-1', draft_id: 'd1', status: 'queued', mode: 'agent', runner: 'dsh',
+    error_message: '', duration_ms: 0, report_path: '',
+    started_at: '2026-11-25T03:00:00Z', finished_at: '', cancel_requested: false,
+    ...overrides,
+  }
+}
+
 function mountKnowledge() {
   const posted = []
   let drafts = [draftFixture()]
@@ -86,6 +102,11 @@ function mountKnowledge() {
     member_id: 'member-1', template: null,
     default_template: '# {{title}}\n\n## Context\n\n{{context}}\n',
     template_digest: 'sha256:default', template_version: 0,
+  }
+  const agent = {
+    settings: { ...AGENT_SETTINGS },
+    run: null,
+    pollResponses: [],
   }
 
   const commitListing = () => ({
@@ -139,11 +160,35 @@ function mountKnowledge() {
       if (path === '/api/adr/generations/g2') {
         return { generation: GENERATION, draft: drafts[0] }
       }
+      if (path === '/api/adr/agent-settings') return agent.settings
+      if (path.startsWith('/api/adr/backtest-runs/')) {
+        const step = agent.pollResponses.shift() || {}
+        return {
+          run: { ...(agent.run || agentRunFixture()), ...(step.run || {}) },
+          backtest: step.backtest ?? null,
+          draft: drafts[0],
+          log: step.log || '',
+        }
+      }
       return { rules: [] }
     }),
     request: vi.fn(async (path, options = {}) => {
       const body = options.body ? JSON.parse(options.body) : null
-      posted.push({ path, body })
+      posted.push({ path, body, method: options.method || 'GET' })
+      if (path === '/api/adr/backtest-runs') {
+        if (!agent.run || !['queued', 'running', 'validating'].includes(agent.run.status)) {
+          agent.run = agentRunFixture({ draft_id: body?.draft_id || 'd1', mode: body?.mode || 'agent' })
+        }
+        return { run: agent.run }
+      }
+      if (path === `/api/adr/backtest-runs/${agent.run?.id || 'run-1'}/cancel`) {
+        agent.run = { ...(agent.run || agentRunFixture()), status: 'cancelled', error_message: '已取消', cancel_requested: true }
+        return { run: agent.run }
+      }
+      if (path === '/api/adr/agent-settings') {
+        agent.settings = { ...agent.settings, ...body }
+        return agent.settings
+      }
       if (path === '/api/adr/generations') {
         return { generation: { id: 'g2', status: 'running', stage: 'calling_model', progress: 10, source_kind: body?.source?.kind } }
       }
@@ -217,7 +262,7 @@ function mountKnowledge() {
       },
     },
   })
-  return { wrapper, api, posted, drafts: () => drafts }
+  return { wrapper, api, posted, agent, drafts: () => drafts }
 }
 
 async function openWorkbench() {
@@ -386,44 +431,154 @@ describe('ADR workbench integration', () => {
     wrapper.unmount()
   })
 
-  it('shows a running label and the verdict after a commit backtest', async () => {
-    const { wrapper, api } = await openWorkbench()
+  it('starts an agent run, polls progress and shows the verdict without reloading', async () => {
+    const { wrapper, posted, agent } = await openWorkbench()
 
-    let release
-    api.request.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ backtest: BACKTEST }) }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').trigger('click')
+      await flushPromises()
+
+      const create = posted.find(item => item.path === '/api/adr/backtest-runs')
+      expect(create).toBeTruthy()
+      expect(create.method).toBe('POST')
+      expect(create.body).toMatchObject({ draft_id: 'd1', mode: 'agent' })
+      const rowButton = wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]')
+      expect(rowButton.text()).toContain('回测中...')
+      expect(rowButton.attributes('disabled')).toBeDefined()
+      const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
+      expect(notice.text()).toContain('Agent 回测中')
+      expect(notice.find('[data-testid="adr-agent-cancel"]').exists()).toBe(true)
+
+      // First poll: the run is running and returns a log tail.
+      agent.pollResponses.push({ run: { status: 'running' }, log: 'agent: reading src/gateway/main.rs\n' })
+      await vi.advanceTimersByTimeAsync(1500)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="adr-commit-backtest-notice"]').text()).toContain('Agent 回测中')
+
+      await wrapper.find('[data-testid="adr-agent-log-toggle"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="adr-agent-log"]').text()).toContain('reading src/gateway/main.rs')
+
+      // Second poll: the run succeeds and carries the canonical backtest.
+      agent.pollResponses.push({ run: { status: 'succeeded' }, backtest: BACKTEST, log: 'done\n' })
+      await vi.advanceTimersByTimeAsync(1500)
+      await flushPromises()
+
+      const finished = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
+      expect(finished.classes()).toContain('success')
+      expect(finished.text()).toContain('回测完成：部分一致 · 置信度 66%')
+      expect(wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').text()).toBe('回测')
+      expect(wrapper.vm.adrAgentRun).toBeNull()
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
+  })
+
+  it('surfaces a failed agent run and offers the prompt fallback', async () => {
+    const { wrapper, posted, agent } = await openWorkbench()
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').trigger('click')
+      await flushPromises()
+      agent.pollResponses.push({
+        run: { status: 'failed', error_message: 'Agent 退出码 1' },
+        log: 'boom\n',
+      })
+      await vi.advanceTimersByTimeAsync(1500)
+      await flushPromises()
+
+      const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
+      expect(notice.classes()).toContain('error')
+      expect(notice.text()).toContain('回测失败')
+      expect(notice.text()).toContain('Agent 退出码 1')
+      expect(notice.find('[data-testid="adr-agent-log-toggle"]').exists()).toBe(true)
+      const fallback = notice.find('[data-testid="adr-agent-fallback"]')
+      expect(fallback.exists()).toBe(true)
+      expect(fallback.text()).toContain('改用提示词回测')
+
+      await fallback.trigger('click')
+      await flushPromises()
+      expect(posted.some(item => item.path === '/api/adr/drafts/d1/backtest' && item.method === 'POST')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
+  })
+
+  it('cancels an agent run and shows a cancelled notice', async () => {
+    const { wrapper, posted } = await openWorkbench()
+
     await wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').text()).toContain('回测中...')
-    expect(wrapper.find('[data-testid="adr-commit-backtest-notice"]').text()).toContain('正在回测')
 
-    release()
+    const cancel = wrapper.find('[data-testid="adr-agent-cancel"]')
+    expect(cancel.exists()).toBe(true)
+    expect(cancel.text()).toContain('取消回测')
+    await cancel.trigger('click')
     await flushPromises()
+
+    const cancelCall = posted.find(item => item.path === '/api/adr/backtest-runs/run-1/cancel')
+    expect(cancelCall).toBeTruthy()
+    expect(cancelCall.method).toBe('POST')
     const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
-    expect(notice.classes()).toContain('success')
-    expect(notice.text()).toContain('回测完成：部分一致 · 置信度 66%')
+    expect(notice.classes()).toContain('error')
+    expect(notice.text()).toContain('回测已取消：已取消')
     expect(wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').text()).toBe('回测')
     wrapper.unmount()
   })
 
-  it('surfaces a failed backtest instead of staying silent', async () => {
-    const { wrapper, api } = await openWorkbench()
+  it('starts agent runs from the draft row and the detail rail', async () => {
+    const { wrapper, posted } = await openWorkbench()
 
-    const failedBacktest = {
-      status: 'failed', verdict: '', confidence: null, reasons: [], evidence: [],
-      recommendation: '', error_message: '模型输出不是合法 JSON',
-      prompt_text: '', prompt_rendered: '', raw_response: '', duration_ms: 12,
-      created_at: '2026-11-25T00:00:00Z',
-    }
-    api.request.mockImplementationOnce(async path => (
-      path === '/api/adr/drafts/d1/backtest' ? { backtest: failedBacktest } : {}
-    ))
-    await wrapper.find('[data-testid="adr-commit-backtest-sha-generated"]').trigger('click')
+    await wrapper.find('[data-testid="adr-draft-backtest-d1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="adr-draft-backtest-notice"]').text()).toContain('Agent 回测中')
+
+    // Cancel so the next draft may start its own run.
+    await wrapper.find('[data-testid="adr-agent-cancel"]').trigger('click')
+    await flushPromises()
+    await wrapper.vm.openAdrDraft({ id: 'd1' })
+    await flushPromises()
+    await wrapper.find('[data-testid="adr-detail-backtest-run"]').trigger('click')
     await flushPromises()
 
-    const notice = wrapper.find('[data-testid="adr-commit-backtest-notice"]')
-    expect(notice.classes()).toContain('error')
-    expect(notice.text()).toContain('回测失败')
-    expect(notice.text()).toContain('模型输出不是合法 JSON')
+    expect(wrapper.find('[data-testid="adr-detail-backtest-notice"]').text()).toContain('Agent 回测中')
+    expect(wrapper.find('[data-testid="adr-detail-backtest-run"]').text()).toContain('回测中...')
+    expect(posted.filter(item => item.path === '/api/adr/backtest-runs')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('saves the agent backtest settings with PUT', async () => {
+    const { wrapper, posted, agent } = await openWorkbench()
+
+    expect(wrapper.find('[data-testid="adr-agent-settings"]').exists()).toBe(true)
+    expect(wrapper.vm.adrAgentSettingsForm.runner).toBe('dsh')
+    expect(wrapper.vm.adrAgentRunnerOptions.find(option => option.value === 'dsh').label).toContain('可用')
+
+    await wrapper.find('[data-testid="adr-agent-runner"]').setValue('custom')
+    await flushPromises()
+    await wrapper.find('[data-testid="adr-agent-command"]').setValue('my-agent --task {task_file}')
+    await wrapper.find('[data-testid="adr-agent-timeout"]').setValue('900')
+    await wrapper.find('[data-testid="adr-agent-fallback-to-prompt"]').setValue(false)
+    await wrapper.find('[data-testid="adr-agent-write-report"]').setValue(false)
+    await wrapper.find('[data-testid="adr-agent-save"]').trigger('click')
+    await flushPromises()
+
+    const saved = posted.find(item => item.path === '/api/adr/agent-settings')
+    expect(saved).toBeTruthy()
+    expect(saved.method).toBe('PUT')
+    expect(saved.body).toMatchObject({
+      runner: 'custom',
+      command: 'my-agent --task {task_file}',
+      timeout_seconds: 900,
+      fallback_to_prompt: false,
+      write_report: false,
+    })
+    expect(agent.settings.runner).toBe('custom')
+    expect(wrapper.find('[data-testid="adr-agent-settings-notice"]').text()).toContain('已保存回测 Agent 设置')
     wrapper.unmount()
   })
 

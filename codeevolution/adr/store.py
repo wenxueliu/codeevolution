@@ -156,6 +156,58 @@ CREATE TABLE IF NOT EXISTS adr_backtests (
     created_at TEXT NOT NULL,
     completed_at TEXT
 );
+
+-- Agent backtest settings live beside the ADR state so every reader (web,
+-- CLI, worker) resolves the same runner/timeout without a second file.
+CREATE TABLE IF NOT EXISTS adr_agent_settings (
+    id TEXT PRIMARY KEY,
+    runner TEXT NOT NULL DEFAULT 'dsh',
+    command TEXT NOT NULL DEFAULT '',
+    timeout_seconds INTEGER NOT NULL DEFAULT 600,
+    idle_timeout_seconds INTEGER NOT NULL DEFAULT 180,
+    max_concurrency INTEGER NOT NULL DEFAULT 2,
+    fallback_to_prompt INTEGER NOT NULL DEFAULT 1,
+    write_report INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+-- One row per agent execution. ``adr_backtests`` keeps the canonical result
+-- read by the UI and lifecycle; this table is the audit trail (workspace,
+-- command, logs, exit code, cancellation).
+CREATE TABLE IF NOT EXISTS adr_backtest_runs (
+    id TEXT PRIMARY KEY,
+    draft_id TEXT NOT NULL,
+    member_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'agent',
+    runner TEXT NOT NULL DEFAULT '',
+    command TEXT NOT NULL DEFAULT '',
+    repo_root TEXT NOT NULL DEFAULT '',
+    workspace TEXT NOT NULL DEFAULT '',
+    task_path TEXT NOT NULL DEFAULT '',
+    result_path TEXT NOT NULL DEFAULT '',
+    log_path TEXT NOT NULL DEFAULT '',
+    report_path TEXT NOT NULL DEFAULT '',
+    result_digest TEXT NOT NULL DEFAULT '',
+    backtest_id TEXT NOT NULL DEFAULT '',
+    error_message TEXT NOT NULL DEFAULT '',
+    exit_code INTEGER,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    tool_calls INTEGER NOT NULL DEFAULT 0,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT,
+    finished_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_adr_backtest_runs_draft
+    ON adr_backtest_runs(draft_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_adr_backtest_runs_status
+    ON adr_backtest_runs(status, created_at);
+-- One active execution per draft; finished rows stay as history.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_adr_backtest_runs_active
+    ON adr_backtest_runs(draft_id)
+    WHERE status IN ('queued', 'running', 'validating');
 """
 
 
@@ -249,6 +301,24 @@ class AdrStore:
                 with self._connection:
                     self._connection.execute(
                         f"ALTER TABLE adr_drafts ADD COLUMN {column} {definition}"
+                    )
+        backtest_columns = {
+            row["name"] for row in self._connection.execute("PRAGMA table_info(adr_backtests)")
+        }
+        backtest_additions = {
+            "mode": "TEXT NOT NULL DEFAULT 'prompt'",
+            "run_id": "TEXT NOT NULL DEFAULT ''",
+            "report_path": "TEXT NOT NULL DEFAULT ''",
+            "claims_json": "TEXT NOT NULL DEFAULT '[]'",
+            "contradictions_json": "TEXT NOT NULL DEFAULT '[]'",
+            "checked_json": "TEXT NOT NULL DEFAULT '[]'",
+            "limitations_json": "TEXT NOT NULL DEFAULT '[]'",
+        }
+        for column, definition in backtest_additions.items():
+            if column not in backtest_columns:
+                with self._connection:
+                    self._connection.execute(
+                        f"ALTER TABLE adr_backtests ADD COLUMN {column} {definition}"
                     )
 
     def close(self) -> None:
@@ -906,13 +976,22 @@ class AdrStore:
             int(record.get("duration_ms") or 0),
             record.get("created_at") or _now(),
             record.get("completed_at") or _now(),
+            record.get("mode", "prompt"),
+            record.get("run_id", ""),
+            record.get("report_path", ""),
+            json.dumps(record.get("claims") or [], ensure_ascii=False),
+            json.dumps(record.get("contradictions") or [], ensure_ascii=False),
+            json.dumps(record.get("checked") or [], ensure_ascii=False),
+            json.dumps(record.get("limitations") or [], ensure_ascii=False),
         )
         with self._connection:
             if existing:
                 self._connection.execute(
                     """UPDATE adr_backtests SET status=?, verdict=?, confidence=?, reasons_json=?,
                        evidence_json=?, recommendation=?, model=?, prompt_text=?, prompt_rendered=?,
-                       raw_response=?, error_message=?, duration_ms=?, created_at=?, completed_at=?
+                       raw_response=?, error_message=?, duration_ms=?, created_at=?, completed_at=?,
+                       mode=?, run_id=?, report_path=?, claims_json=?, contradictions_json=?,
+                       checked_json=?, limitations_json=?
                        WHERE draft_id=?""",
                     (*payload[1:], payload[0]),
                 )
@@ -921,11 +1000,22 @@ class AdrStore:
                     """INSERT INTO adr_backtests
                        (id, draft_id, status, verdict, confidence, reasons_json, evidence_json,
                         recommendation, model, prompt_text, prompt_rendered, raw_response,
-                        error_message, duration_ms, created_at, completed_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        error_message, duration_ms, created_at, completed_at, mode, run_id,
+                        report_path, claims_json, contradictions_json, checked_json,
+                        limitations_json)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (backtest_id, *payload),
                 )
         return self.get_backtest(record["draft_id"])  # type: ignore[return-value]
+
+    @_synchronized
+    def update_backtest_report(self, draft_id: str, report_path: str) -> dict[str, Any] | None:
+        with self._connection:
+            self._connection.execute(
+                "UPDATE adr_backtests SET report_path=? WHERE draft_id=?",
+                (report_path, draft_id),
+            )
+        return self.get_backtest(draft_id)
 
     @_synchronized
     def get_backtest(self, draft_id: str) -> dict[str, Any] | None:
@@ -937,6 +1027,10 @@ class AdrStore:
         data = dict(row)
         data["reasons"] = _loads(data.pop("reasons_json", "[]"), [])
         data["evidence"] = _loads(data.pop("evidence_json", "[]"), [])
+        data["claims"] = _loads(data.pop("claims_json", "[]"), [])
+        data["contradictions"] = _loads(data.pop("contradictions_json", "[]"), [])
+        data["checked"] = _loads(data.pop("checked_json", "[]"), [])
+        data["limitations"] = _loads(data.pop("limitations_json", "[]"), [])
         return data
 
     @_synchronized
@@ -986,6 +1080,225 @@ class AdrStore:
                 (*updates.values(), draft_id),
             )
         return self.get_draft(draft_id)
+
+    # ── agent backtest settings ──────────────────────────────────────
+
+    @_synchronized
+    def agent_settings(self) -> dict[str, Any]:
+        """Current agent-runner configuration, with stable defaults."""
+        row = self._connection.execute(
+            "SELECT * FROM adr_agent_settings WHERE id='default'"
+        ).fetchone()
+        defaults = {
+            "id": "default",
+            "runner": "dsh",
+            "command": "",
+            "timeout_seconds": 600,
+            "idle_timeout_seconds": 180,
+            "max_concurrency": 2,
+            "fallback_to_prompt": True,
+            "write_report": True,
+            "updated_at": "",
+        }
+        if row is None:
+            return defaults
+        data = {**defaults, **dict(row)}
+        data["fallback_to_prompt"] = bool(data.get("fallback_to_prompt"))
+        data["write_report"] = bool(data.get("write_report"))
+        return data
+
+    @_synchronized
+    def save_agent_settings(self, **fields: Any) -> dict[str, Any]:
+        current = self.agent_settings()
+        merged = {**current}
+        for key in (
+            "runner",
+            "command",
+            "timeout_seconds",
+            "idle_timeout_seconds",
+            "max_concurrency",
+            "fallback_to_prompt",
+            "write_report",
+        ):
+            if key in fields and fields[key] is not None:
+                merged[key] = fields[key]
+        merged["runner"] = str(merged.get("runner") or "dsh").strip()[:40]
+        merged["command"] = str(merged.get("command") or "").strip()[:4000]
+        merged["timeout_seconds"] = max(30, min(int(merged.get("timeout_seconds") or 600), 3600))
+        merged["idle_timeout_seconds"] = max(
+            15, min(int(merged.get("idle_timeout_seconds") or 180), 1800)
+        )
+        merged["max_concurrency"] = max(1, min(int(merged.get("max_concurrency") or 2), 8))
+        merged["fallback_to_prompt"] = bool(merged.get("fallback_to_prompt"))
+        merged["write_report"] = bool(merged.get("write_report"))
+        merged["updated_at"] = _now()
+        with self._connection:
+            self._connection.execute(
+                """INSERT INTO adr_agent_settings
+                   (id, runner, command, timeout_seconds, idle_timeout_seconds,
+                    max_concurrency, fallback_to_prompt, write_report, updated_at)
+                   VALUES ('default',?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     runner=excluded.runner,
+                     command=excluded.command,
+                     timeout_seconds=excluded.timeout_seconds,
+                     idle_timeout_seconds=excluded.idle_timeout_seconds,
+                     max_concurrency=excluded.max_concurrency,
+                     fallback_to_prompt=excluded.fallback_to_prompt,
+                     write_report=excluded.write_report,
+                     updated_at=excluded.updated_at""",
+                (
+                    merged["runner"],
+                    merged["command"],
+                    merged["timeout_seconds"],
+                    merged["idle_timeout_seconds"],
+                    merged["max_concurrency"],
+                    int(merged["fallback_to_prompt"]),
+                    int(merged["write_report"]),
+                    merged["updated_at"],
+                ),
+            )
+        return self.agent_settings()
+
+    # ── agent backtest runs ──────────────────────────────────────────
+
+    @_synchronized
+    def create_backtest_run(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Persist one queued run; the partial unique index rejects a second active run."""
+        run_id = str(uuid.uuid4())
+        created_at = record.get("created_at") or _now()
+        with self._connection:
+            self._connection.execute(
+                """INSERT INTO adr_backtest_runs
+                   (id, draft_id, member_id, status, mode, runner, command, repo_root,
+                    workspace, task_path, result_path, log_path, report_path, result_digest,
+                    backtest_id, error_message, exit_code, duration_ms, tool_calls,
+                    cancel_requested, started_at, finished_at, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    run_id,
+                    record["draft_id"],
+                    record.get("member_id", ""),
+                    record.get("status", "queued"),
+                    record.get("mode", "agent"),
+                    record.get("runner", ""),
+                    record.get("command", ""),
+                    record.get("repo_root", ""),
+                    record.get("workspace", ""),
+                    record.get("task_path", ""),
+                    record.get("result_path", ""),
+                    record.get("log_path", ""),
+                    record.get("report_path", ""),
+                    record.get("result_digest", ""),
+                    record.get("backtest_id", ""),
+                    record.get("error_message", ""),
+                    record.get("exit_code"),
+                    int(record.get("duration_ms") or 0),
+                    int(record.get("tool_calls") or 0),
+                    1 if record.get("cancel_requested") else 0,
+                    record.get("started_at"),
+                    record.get("finished_at"),
+                    created_at,
+                    created_at,
+                ),
+            )
+        return self.get_backtest_run(run_id)  # type: ignore[return-value]
+
+    @_synchronized
+    def update_backtest_run(self, run_id: str, **fields: Any) -> dict[str, Any] | None:
+        allowed = {
+            "status",
+            "mode",
+            "runner",
+            "command",
+            "repo_root",
+            "workspace",
+            "task_path",
+            "result_path",
+            "log_path",
+            "report_path",
+            "result_digest",
+            "backtest_id",
+            "error_message",
+            "exit_code",
+            "duration_ms",
+            "tool_calls",
+            "cancel_requested",
+            "started_at",
+            "finished_at",
+        }
+        updates = {key: value for key, value in fields.items() if key in allowed}
+        updates["updated_at"] = _now()
+        assignments = ", ".join(f"{key}=?" for key in updates)
+        with self._connection:
+            self._connection.execute(
+                f"UPDATE adr_backtest_runs SET {assignments} WHERE id=?",
+                (*updates.values(), run_id),
+            )
+        return self.get_backtest_run(run_id)
+
+    @_synchronized
+    def get_backtest_run(self, run_id: str) -> dict[str, Any] | None:
+        row = self._connection.execute(
+            "SELECT * FROM adr_backtest_runs WHERE id=?", (run_id,)
+        ).fetchone()
+        return _row(row)
+
+    @_synchronized
+    def active_backtest_run(self, draft_id: str) -> dict[str, Any] | None:
+        row = self._connection.execute(
+            """SELECT * FROM adr_backtest_runs
+               WHERE draft_id=? AND status IN ('queued', 'running', 'validating')
+               ORDER BY created_at DESC LIMIT 1""",
+            (draft_id,),
+        ).fetchone()
+        return _row(row)
+
+    @_synchronized
+    def list_backtest_runs(
+        self,
+        draft_id: str = "",
+        status: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if draft_id:
+            clauses.append("draft_id=?")
+            params.append(draft_id)
+        if status:
+            clauses.append("status=?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._connection.execute(
+            f"""SELECT * FROM adr_backtest_runs {where}
+                ORDER BY created_at DESC LIMIT ? OFFSET ?""",
+            (*params, max(1, min(int(limit), 200)), max(0, int(offset))),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @_synchronized
+    def queued_backtest_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self._connection.execute(
+            """SELECT * FROM adr_backtest_runs WHERE status='queued'
+               ORDER BY created_at ASC LIMIT ?""",
+            (max(1, min(int(limit), 200)),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @_synchronized
+    def recover_backtest_runs(self) -> int:
+        """Fail runs whose worker died with the old process; queued runs resume."""
+        now = _now()
+        with self._connection:
+            cursor = self._connection.execute(
+                """UPDATE adr_backtest_runs
+                   SET status='failed', error_message=?, finished_at=?, updated_at=?
+                   WHERE status IN ('running', 'validating')""",
+                ("服务重启导致回测中断，请重试", now, now),
+            )
+        return cursor.rowcount
 
 
 __all__ = ["AdrStore"]

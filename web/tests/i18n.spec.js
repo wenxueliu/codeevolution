@@ -36,6 +36,21 @@ describe('web internationalization', () => {
     expect(t('正在回测，请稍候...')).toBe('正在回测，请稍候...')
   })
 
+  it('translates the agent backtest vocabulary', () => {
+    setLocale('en')
+    expect(t('回测 Agent')).toBe('Backtest agent')
+    expect(t('取消回测')).toBe('Cancel backtest')
+    expect(t('查看日志')).toBe('View log')
+    expect(t('改用提示词回测')).toBe('Use prompt backtest')
+    expect(t('Agent 回测中（{seconds}s）... · {status}', { seconds: 3, status: t('排队中') }))
+      .toBe('Agent backtest running (3s)... · Queued')
+    expect(t('回测已取消：{message}', { message: 'x' })).toBe('Backtest cancelled: x')
+
+    setLocale('zh')
+    expect(t('校验中')).toBe('校验中')
+    expect(t('保存 Agent 设置')).toBe('保存 Agent 设置')
+  })
+
   it('persists the selected locale for the next browser session', () => {
     setLocale('en')
     expect(window.localStorage.getItem('codeevolution:locale')).toBe('en')

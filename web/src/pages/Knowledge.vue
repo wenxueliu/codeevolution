@@ -340,7 +340,14 @@
                     ><span>{{ option.label }}</span><span class="adr-stage-chip-count">{{ option.count }}</span></button>
                   </div>
                   <p v-if="adrCommitsError" class="explanation-error" data-testid="adr-commits-error">{{ adrCommitsError }}</p>
-                  <p v-if="adrBacktestNotice && adrBacktestNotice.source === 'commit'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-commit-backtest-notice">{{ adrBacktestNotice.text }}<button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button></p>
+                  <div v-if="adrBacktestNotice && adrBacktestNotice.source === 'commit'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-commit-backtest-notice">
+                    <span>{{ adrBacktestNotice.text }}</span>
+                    <button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button>
+                    <button v-if="adrAgentNoticeActive" class="link-button" type="button" :disabled="adrAgentCancelling" data-testid="adr-agent-cancel" @click="cancelAdrAgentBacktest">{{ adrAgentCancelling ? t('取消中...') : t('取消回测') }}</button>
+                    <button v-if="adrBacktestNotice.agentRunId" class="link-button" type="button" data-testid="adr-agent-log-toggle" @click="toggleAdrAgentLog">{{ adrBacktestNotice.agentLogVisible ? t('隐藏日志') : t('查看日志') }}</button>
+                    <button v-if="adrBacktestNotice.agentFallback" class="link-button" type="button" data-testid="adr-agent-fallback" @click="fallbackAdrAgentToPrompt">{{ t('改用提示词回测') }}</button>
+                    <pre v-if="adrBacktestNotice.agentLogVisible" class="adr-agent-log" data-testid="adr-agent-log">{{ adrBacktestNotice.agentLog || t('暂无日志') }}</pre>
+                  </div>
                   <div v-if="adrVisibleCommits.length" class="table-wrap">
                     <table data-testid="adr-commit-table">
                       <thead><tr>
@@ -403,7 +410,7 @@
                             >{{ adrOverridingSha === commit.sha ? t('处理中...') : t('恢复跳过') }}</button>
                             <button v-if="commit.draft_id" class="secondary sm" type="button" :data-testid="`adr-commit-view-${commit.sha}`" @click="viewAdrCommit(commit)">{{ t('查看') }}</button>
                             <button v-if="commit.draft_id" class="secondary sm" type="button" :disabled="!adrCommitEditable(commit) || adrEditSaving" :title="adrCommitEditable(commit) ? '' : t('已导出的 ADR 不能编辑；如需修改请重新生成草稿')" :data-testid="`adr-commit-edit-${commit.sha}`" @click="editAdrCommit(commit)">{{ t('编辑') }}</button>
-                            <button class="secondary sm" type="button" :disabled="adrCommitBacktestDisabled(commit)" :title="adrCommitBacktestTitle(commit)" :data-testid="`adr-commit-backtest-${commit.sha}`" @click="backtestAdrCommit(commit)">{{ adrBacktestingId && adrBacktestingId === commit.draft_id ? t('回测中...') : t('回测') }}</button>
+                            <button class="secondary sm" type="button" :disabled="adrCommitBacktestDisabled(commit)" :title="adrCommitBacktestTitle(commit)" :data-testid="`adr-commit-backtest-${commit.sha}`" @click="backtestAdrCommit(commit)">{{ (adrBacktestingId || adrAgentBacktestingId) && (adrBacktestingId || adrAgentBacktestingId) === commit.draft_id ? t('回测中...') : t('回测') }}</button>
                             <button class="secondary sm" type="button" :disabled="adrCommitReviewDisabled(commit)" :data-testid="`adr-commit-review-${commit.sha}`" @click="reviewAdrCommit(commit)">{{ t('审批') }}</button>
                             <button class="secondary sm" type="button" :disabled="adrCommitExportDisabled(commit)" :title="adrCommitExportTitle(commit)" :data-testid="`adr-commit-export-${commit.sha}`" @click="exportAdrCommit(commit)">{{ t('导出') }}</button>
                             <button v-if="commit.draft_id" class="secondary sm danger" type="button" :disabled="adrDeletingId === commit.draft_id" :data-testid="`adr-commit-delete-${commit.sha}`" @click="deleteAdrCommit(commit)">{{ adrDeletingId === commit.draft_id ? t('删除中...') : t('删除') }}</button>
@@ -502,7 +509,14 @@
                 <button class="secondary sm" :disabled="adrDraftsLoading" @click="loadAdrDrafts">{{ adrDraftsLoading ? t('加载中...') : t('刷新') }}</button>
               </div>
               <p v-if="adrDraftsError" class="explanation-error">{{ adrDraftsError }}</p>
-              <p v-if="adrBacktestNotice && adrBacktestNotice.source === 'draft'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-draft-backtest-notice">{{ adrBacktestNotice.text }}<button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button></p>
+              <div v-if="adrBacktestNotice && adrBacktestNotice.source === 'draft'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-draft-backtest-notice">
+                <span>{{ adrBacktestNotice.text }}</span>
+                <button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button>
+                <button v-if="adrAgentNoticeActive" class="link-button" type="button" :disabled="adrAgentCancelling" data-testid="adr-agent-cancel" @click="cancelAdrAgentBacktest">{{ adrAgentCancelling ? t('取消中...') : t('取消回测') }}</button>
+                <button v-if="adrBacktestNotice.agentRunId" class="link-button" type="button" data-testid="adr-agent-log-toggle" @click="toggleAdrAgentLog">{{ adrBacktestNotice.agentLogVisible ? t('隐藏日志') : t('查看日志') }}</button>
+                <button v-if="adrBacktestNotice.agentFallback" class="link-button" type="button" data-testid="adr-agent-fallback" @click="fallbackAdrAgentToPrompt">{{ t('改用提示词回测') }}</button>
+                <pre v-if="adrBacktestNotice.agentLogVisible" class="adr-agent-log" data-testid="adr-agent-log">{{ adrBacktestNotice.agentLog || t('暂无日志') }}</pre>
+              </div>
               <div v-if="adrOtherDrafts.length" class="table-wrap">
                 <table data-testid="adr-other-drafts-table">
                   <thead><tr><th>{{ t('标题') }}</th><th>{{ t('状态') }}</th><th>{{ t('来源') }}</th><th>{{ t('生成时间') }}</th><th>{{ t('回测') }}</th><th>{{ t('审批') }}</th><th>{{ t('操作') }}</th></tr></thead>
@@ -521,7 +535,7 @@
                       <td class="adr-row-actions">
                         <button class="secondary sm" :disabled="adrDetailLoading" @click="openAdrDraft(draft)">{{ t('查看') }}</button>
                         <button class="secondary sm" :disabled="!adrDraftEditable(draft) || adrEditSaving" :title="adrDraftEditable(draft) ? '' : t('已导出的 ADR 不能编辑；如需修改请重新生成草稿')" :data-testid="`adr-draft-edit-${draft.id}`" @click="openAdrDraft(draft, { edit: true })">{{ t('编辑') }}</button>
-                        <button class="secondary sm" :disabled="adrBacktestingId === draft.id" :data-testid="`adr-draft-backtest-${draft.id}`" @click="runAdrBacktestForDraft(draft)">{{ adrBacktestingId === draft.id ? t('回测中...') : t('回测') }}</button>
+                        <button class="secondary sm" :disabled="adrBacktestingId === draft.id || adrAgentBacktestingId === draft.id" :data-testid="`adr-draft-backtest-${draft.id}`" @click="startAdrAgentBacktest(draft, 'draft')">{{ adrBacktestingId === draft.id || adrAgentBacktestingId === draft.id ? t('回测中...') : t('回测') }}</button>
                         <button class="secondary sm" :data-testid="`adr-draft-review-${draft.id}`" @click="openAdrDraftForReview(draft)">{{ t('审批') }}</button>
                         <button class="secondary sm" :disabled="!adrDraftExportable(draft) || adrExportingId === draft.id" :title="adrDraftExportable(draft) ? '' : t('需人工审批通过后才能导出')" :data-testid="`adr-draft-export-${draft.id}`" @click="exportAdrDraft(draft)">{{ adrExportingId === draft.id ? t('导出中...') : t('导出') }}</button>
                         <button class="secondary sm danger" :disabled="adrDeletingId === draft.id" @click="deleteAdrDraft(draft)">{{ adrDeletingId === draft.id ? t('删除中...') : t('删除') }}</button>
@@ -588,7 +602,14 @@
                   <section class="adr-detail-section" data-testid="adr-detail-backtest">
                     <div class="adr-section-heading">
                       <h5>{{ t('代码回测') }}</h5>
-                      <button class="secondary sm" type="button" :disabled="adrBacktestingId === adrDetail.draft?.id" data-testid="adr-detail-backtest-run" @click="runAdrBacktest">{{ adrBacktestingId === adrDetail.draft?.id ? t('回测中...') : (adrDetail.backtest ? t('重新回测') : t('运行回测')) }}</button>
+                      <button class="secondary sm" type="button" :disabled="adrBacktestingId === adrDetail.draft?.id || adrAgentBacktestingId === adrDetail.draft?.id" data-testid="adr-detail-backtest-run" @click="startAdrAgentBacktest(adrDetail.draft, 'detail')">{{ adrBacktestingId === adrDetail.draft?.id || adrAgentBacktestingId === adrDetail.draft?.id ? t('回测中...') : (adrDetail.backtest ? t('重新回测') : t('运行回测')) }}</button>
+                    </div>
+                    <div v-if="adrBacktestNotice && adrBacktestNotice.source === 'detail'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-detail-backtest-notice">
+                      <span>{{ adrBacktestNotice.text }}</span>
+                      <button v-if="adrAgentNoticeActive" class="link-button" type="button" :disabled="adrAgentCancelling" data-testid="adr-agent-cancel" @click="cancelAdrAgentBacktest">{{ adrAgentCancelling ? t('取消中...') : t('取消回测') }}</button>
+                      <button v-if="adrBacktestNotice.agentRunId" class="link-button" type="button" data-testid="adr-agent-log-toggle" @click="toggleAdrAgentLog">{{ adrBacktestNotice.agentLogVisible ? t('隐藏日志') : t('查看日志') }}</button>
+                      <button v-if="adrBacktestNotice.agentFallback" class="link-button" type="button" data-testid="adr-agent-fallback" @click="fallbackAdrAgentToPrompt">{{ t('改用提示词回测') }}</button>
+                      <pre v-if="adrBacktestNotice.agentLogVisible" class="adr-agent-log" data-testid="adr-agent-log">{{ adrBacktestNotice.agentLog || t('暂无日志') }}</pre>
                     </div>
                     <p v-if="adrBacktestError" class="explanation-error">{{ adrBacktestError }}</p>
                     <template v-if="adrDetail.backtest">
@@ -719,6 +740,37 @@
                 </div>
                 <p v-if="adrPromptNotice" class="adr-success">{{ adrPromptNotice }}</p>
                 <p v-if="adrPromptError" class="explanation-error">{{ adrPromptError }}</p>
+                <details class="adr-agent-settings" data-testid="adr-agent-settings">
+                  <summary>{{ t('回测 Agent') }}</summary>
+                  <div class="adr-agent-settings-body">
+                    <p class="prompt-hint">{{ t('Agent 回测会启动带工具的执行器读取仓库代码；执行器不可用时可按设置回落到提示词回测。') }}</p>
+                    <div class="adr-agent-settings-grid">
+                      <label class="adr-field">
+                        <span>{{ t('执行器') }}</span>
+                        <select v-model="adrAgentSettingsForm.runner" data-testid="adr-agent-runner">
+                          <option v-for="option in adrAgentRunnerOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                        </select>
+                      </label>
+                      <label class="adr-field">
+                        <span>{{ t('超时（秒）') }}</span>
+                        <input v-model.number="adrAgentSettingsForm.timeout_seconds" type="number" min="30" max="3600" step="30" data-testid="adr-agent-timeout" />
+                      </label>
+                    </div>
+                    <label v-if="adrAgentSettingsForm.runner === 'custom'" class="adr-field" data-testid="adr-agent-custom">
+                      <span>{{ t('自定义命令') }}</span>
+                      <textarea v-model="adrAgentSettingsForm.command" rows="3" :placeholder="t('例如：my-agent --task {task_file}')" data-testid="adr-agent-command"></textarea>
+                    </label>
+                    <div class="adr-agent-settings-flags">
+                      <label class="adr-check"><input v-model="adrAgentSettingsForm.fallback_to_prompt" type="checkbox" data-testid="adr-agent-fallback-to-prompt" /> <span>{{ t('Agent 不可用时回落到提示词回测') }}</span></label>
+                      <label class="adr-check"><input v-model="adrAgentSettingsForm.write_report" type="checkbox" data-testid="adr-agent-write-report" /> <span>{{ t('写入回测报告文件') }}</span></label>
+                    </div>
+                    <div class="api-prompt-actions">
+                      <button class="secondary sm" type="button" :disabled="adrAgentSettingsSaving" data-testid="adr-agent-save" @click="saveAdrAgentSettings">{{ adrAgentSettingsSaving ? t('保存中...') : t('保存 Agent 设置') }}</button>
+                    </div>
+                    <p v-if="adrAgentSettingsNotice" class="adr-success" data-testid="adr-agent-settings-notice">{{ adrAgentSettingsNotice }}</p>
+                    <p v-if="adrAgentSettingsError" class="explanation-error" data-testid="adr-agent-settings-error">{{ adrAgentSettingsError }}</p>
+                  </div>
+                </details>
               </div>
             </details>
 
@@ -1241,6 +1293,10 @@ export default {
       adrDrafts: [], adrDraftsLoading: false, adrDraftsError: '',
       adrExportingId: '', adrDeletingId: '', adrExportState: { id: '', path: '', error: '' },
       adrDetail: null, adrDetailLoading: false, adrDetailError: '', adrBacktestingId: '', adrBacktestError: '', adrBacktestNotice: null,
+      adrAgentRun: null, adrAgentStartingDraftId: '', adrAgentSource: '', adrAgentDraftId: '', adrAgentStartedAt: 0,
+      adrAgentElapsed: 0, adrAgentPollTimer: null, adrAgentRequestInFlight: false, adrAgentCancelling: false,
+      adrAgentSettings: null, adrAgentSettingsSaving: false, adrAgentSettingsError: '', adrAgentSettingsNotice: '',
+      adrAgentSettingsForm: { runner: 'dsh', command: '', timeout_seconds: 600, fallback_to_prompt: true, write_report: true },
       adrReviewRating: null, adrReviewComment: '', adrReviewReviewer: '', adrReviewing: false, adrReviewError: '', adrReviewNotice: '',
       adrEditing: false, adrEditMarkdown: '', adrEditTitle: '', adrEditEditor: '', adrEditNote: '',
       adrEditSaving: false, adrEditError: '', adrRevisionPreview: null,
@@ -1404,6 +1460,32 @@ export default {
       ]
     },
     adrActiveGeneration() { return ['queued', 'running'].includes(this.adrGeneration?.status) },
+    adrAgentActive() { return ['queued', 'running', 'validating'].includes(this.adrAgentRun?.status) },
+    adrAgentBacktestingId() {
+      if (this.adrAgentActive) return this.adrAgentRun?.draft_id || ''
+      return this.adrAgentStartingDraftId || ''
+    },
+    adrAgentNoticeActive() {
+      return Boolean(this.adrAgentActive && this.adrBacktestNotice?.agentRunId)
+    },
+    adrAgentRunnerOptions() {
+      const available = this.adrAgentSettings?.available_runners || {}
+      const runners = [
+        { value: 'dsh', label: 'DSH' },
+        { value: 'claude', label: 'Claude Code' },
+        { value: 'codex', label: 'Codex' },
+        { value: 'custom', label: this.t('自定义') },
+      ]
+      return runners.map(option => {
+        const ready = option.value === 'custom'
+          ? Boolean(String(this.adrAgentSettingsForm.command || '').trim())
+          : Boolean(available[option.value])
+        return {
+          ...option,
+          label: this.t('{name} · {status}', { name: option.label, status: ready ? this.t('可用') : this.t('不可用') }),
+        }
+      })
+    },
     detailOpen() { return Boolean(this.adrDetail || this.adrDetailLoading || this.adrDetailError) },
     adrBatchActive() {
       return (this.adrBatch?.generations || []).some(item => ['queued', 'running'].includes(item.status))
@@ -1625,6 +1707,9 @@ export default {
         this.adrScanRunning = false; this.adrSelectedCommitShas = []; this.adrGeneratingSha = ''
         this.adrDrafts = []; this.adrDraftsError = ''; this.adrDetail = null; this.adrDetailError = ''
         this.adrBacktestingId = ''; this.adrBacktestError = ''; this.adrBacktestNotice = null
+        this.clearAdrAgentPoll()
+        this.adrAgentRun = null; this.adrAgentStartingDraftId = ''; this.adrAgentSource = ''; this.adrAgentDraftId = ''
+        this.adrAgentStartedAt = 0; this.adrAgentElapsed = 0; this.adrAgentRequestInFlight = false; this.adrAgentCancelling = false
         this.adrReviewRating = null; this.adrReviewComment = ''; this.adrReviewReviewer = ''; this.adrReviewing = false; this.adrReviewError = ''; this.adrReviewNotice = ''
         this.adrEditing = false; this.adrEditMarkdown = ''; this.adrEditTitle = ''; this.adrEditEditor = ''; this.adrEditNote = ''
         this.adrEditSaving = false; this.adrEditError = ''; this.adrRevisionPreview = null
@@ -1657,6 +1742,7 @@ export default {
     this.clearBatchPoll()
     this.clearAdrPoll()
     this.clearAdrBatchPoll()
+    this.clearAdrAgentPoll()
     for (const timer of Object.values(this.explanationPollTimers)) clearTimeout(timer)
   },
   methods: {
@@ -1755,6 +1841,15 @@ export default {
       }
       return this.adrBacktestStatusText(backtest.status) || '-'
     },
+    adrAgentRunStatusText(status) {
+      const labels = { queued: '排队中', running: '回测中', validating: '校验中', succeeded: '成功', failed: '失败', cancelled: '已取消' }
+      return labels[status] ? this.t(labels[status]) : ''
+    },
+    adrAgentProgressText(seconds) {
+      const status = this.adrAgentRunStatusText(this.adrAgentRun?.status)
+      if (!status) return this.t('Agent 回测中（{seconds}s）...', { seconds })
+      return this.t('Agent 回测中（{seconds}s）... · {status}', { seconds, status })
+    },
     adrDraftExportable(draft) {
       return draft?.review_status === 'approved'
     },
@@ -1816,7 +1911,8 @@ export default {
     },
     adrCommitBacktestDisabled(commit) {
       if (!commit) return true
-      if (this.adrBacktestingId && this.adrBacktestingId === commit.draft_id) return true
+      const activeDraftId = this.adrBacktestingId || this.adrAgentBacktestingId
+      if (activeDraftId && activeDraftId === commit.draft_id) return true
       // A row without a draft keeps responding to the click with guidance
       // ("generate a draft first") instead of being a dead, unexplained button.
       if (!commit.draft_id) return false
@@ -1824,7 +1920,8 @@ export default {
     },
     adrCommitBacktestTitle(commit) {
       if (!commit) return ''
-      if (this.adrBacktestingId && this.adrBacktestingId === commit.draft_id) return this.t('回测进行中...')
+      const activeDraftId = this.adrBacktestingId || this.adrAgentBacktestingId
+      if (activeDraftId && activeDraftId === commit.draft_id) return this.t('回测进行中...')
       if (!commit.draft_id) return this.t('回测前需先生成 ADR 草稿；点击可查看下一步操作')
       const stage = this.adrCommitStageKey(commit.stage)
       if (stage === 'exported') return this.t('已导出的 ADR 不能再回测；如需重新验证请删除草稿后重新生成')
@@ -1908,6 +2005,7 @@ export default {
       const tasks = []
       if (this.adrCommitsLoadedFor !== this.snapshotId) tasks.push(this.loadAdrCommits())
       if (!this.adrTemplate) tasks.push(this.loadAdrTemplate())
+      if (!this.adrAgentSettings) tasks.push(this.loadAdrAgentSettings())
       if (tasks.length) await Promise.all(tasks)
     },
     applyAdrCommits(data) {
@@ -2098,7 +2196,7 @@ export default {
         }
         return
       }
-      return this.runAdrBacktestForDraft({ id: commit.draft_id, backtest: commit.backtest }, 'commit')
+      return this.startAdrAgentBacktest({ id: commit.draft_id, backtest: commit.backtest }, 'commit')
     },
     reviewAdrCommit(commit) {
       if (!commit?.draft_id || this.adrCommitReviewDisabled(commit)) return
@@ -2582,6 +2680,258 @@ export default {
         this.adrBacktestingId = ''
       }
     },
+    adrAgentRunActive(status) {
+      return ['queued', 'running', 'validating'].includes(status)
+    },
+    async startAdrAgentBacktest(draft, source = 'draft') {
+      if (!draft?.id) return
+      // The server returns the active run for a draft. Reuse it instead of
+      // creating a second run, and cancel a run for another draft first.
+      if (this.adrAgentActive) {
+        if (this.adrAgentRun?.draft_id === draft.id) return
+        await this.cancelAdrAgentBacktest()
+        // Do not orphan a run that has not finished cancelling yet.
+        if (this.adrAgentActive) return
+      }
+      if (this.adrAgentStartingDraftId) return
+      const draftId = draft.id
+      this.adrAgentStartingDraftId = draftId
+      this.adrAgentSource = source
+      this.adrAgentDraftId = draftId
+      this.adrAgentStartedAt = Date.now()
+      this.adrAgentElapsed = 0
+      this.adrAgentRun = null
+      this.clearAdrAgentPoll()
+      this.adrBacktestError = ''
+      this.adrBacktestNotice = {
+        source,
+        tone: 'info',
+        draftId,
+        text: this.adrAgentProgressText(0),
+        agentRunId: '',
+        agentDraftId: draftId,
+        agentLog: '',
+        agentLogVisible: false,
+        agentFallback: false,
+      }
+      try {
+        const data = await this.$api.request('/api/adr/backtest-runs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draft_id: draftId, mode: 'agent' }),
+        })
+        const run = data?.run || null
+        if (!run?.id) throw new Error(this.t('回测没有返回结果，请重试'))
+        this.adrAgentRun = run
+        this.adrBacktestNotice = {
+          ...this.adrBacktestNotice,
+          agentRunId: run.id,
+          text: this.adrAgentProgressText(0),
+        }
+        if (this.adrAgentRunActive(run.status)) {
+          this.scheduleAdrAgentPoll()
+        } else {
+          await this.refreshAdrAgentRun()
+        }
+      } catch (err) {
+        this.adrAgentRun = null
+        this.adrBacktestNotice = {
+          source,
+          tone: 'error',
+          draftId,
+          text: this.t('回测失败：{message}', { message: this.adrErrorMessage(err, '创建 Agent 回测任务失败') }),
+          agentRunId: '',
+          agentDraftId: draftId,
+          agentLog: '',
+          agentLogVisible: false,
+          agentFallback: true,
+        }
+      } finally {
+        this.adrAgentStartingDraftId = ''
+      }
+    },
+    scheduleAdrAgentPoll() {
+      this.clearAdrAgentPoll()
+      this.adrAgentPollTimer = setTimeout(() => this.refreshAdrAgentRun(), 1500)
+    },
+    clearAdrAgentPoll() {
+      if (this.adrAgentPollTimer) clearTimeout(this.adrAgentPollTimer)
+      this.adrAgentPollTimer = null
+    },
+    async refreshAdrAgentRun() {
+      this.adrAgentPollTimer = null
+      const run = this.adrAgentRun
+      if (!run?.id) return
+      if (this.adrAgentRequestInFlight) {
+        if (this.adrAgentRunActive(run.status)) this.scheduleAdrAgentPoll()
+        return
+      }
+      this.adrAgentRequestInFlight = true
+      try {
+        const data = await this.$api.get(`/api/adr/backtest-runs/${encodeURIComponent(run.id)}`, { tail: 60 })
+        const latest = data?.run || run
+        this.adrAgentRun = latest
+        const log = typeof data?.log === 'string' ? data.log : ''
+        if (this.adrAgentRunActive(latest.status)) {
+          this.adrAgentElapsed = Math.max(0, Math.round((Date.now() - (this.adrAgentStartedAt || Date.now())) / 1000))
+          this.adrBacktestNotice = {
+            ...(this.adrBacktestNotice || {}),
+            tone: 'info',
+            text: this.adrAgentProgressText(this.adrAgentElapsed),
+            agentRunId: latest.id,
+            agentLog: log,
+          }
+          this.scheduleAdrAgentPoll()
+        } else {
+          await this.finishAdrAgentRun(latest, data?.backtest ?? null, log)
+        }
+      } catch (err) {
+        if (this.adrAgentActive) {
+          this.adrBacktestNotice = {
+            ...(this.adrBacktestNotice || {}),
+            tone: 'warn',
+            text: this.t('读取回测状态失败：{message}', { message: this.adrErrorMessage(err, '读取回测状态失败') }),
+          }
+          this.scheduleAdrAgentPoll()
+        } else {
+          this.adrBacktestNotice = {
+            ...(this.adrBacktestNotice || {}),
+            tone: 'error',
+            text: this.t('读取回测状态失败：{message}', { message: this.adrErrorMessage(err, '读取回测状态失败') }),
+          }
+        }
+      } finally {
+        this.adrAgentRequestInFlight = false
+      }
+    },
+    async finishAdrAgentRun(run, backtest, log = '') {
+      const source = this.adrBacktestNotice?.source || this.adrAgentSource || 'draft'
+      const draftId = run?.draft_id || this.adrAgentDraftId
+      this.clearAdrAgentPoll()
+      if (run?.status === 'succeeded') {
+        if (this.adrDetail?.draft?.id === draftId) {
+          this.adrDetail = { ...this.adrDetail, backtest: backtest || null }
+        }
+        this.adrBacktestNotice = {
+          ...this.adrBacktestNoticeFor(backtest, source, draftId),
+          agentRunId: run?.id || '',
+          agentDraftId: draftId,
+          agentLog: log,
+          agentLogVisible: false,
+          agentFallback: !backtest,
+        }
+      } else {
+        const cancelled = run?.status === 'cancelled'
+        const fallbackMessage = cancelled ? this.t('已取消') : this.t('Agent 未返回结果，请重试')
+        const message = run?.error_message || fallbackMessage
+        this.adrBacktestNotice = {
+          source,
+          tone: 'error',
+          draftId: '',
+          text: cancelled
+            ? this.t('回测已取消：{message}', { message })
+            : this.t('回测失败：{message}', { message }),
+          agentRunId: run?.id || '',
+          agentDraftId: draftId,
+          agentLog: log || this.adrBacktestNotice?.agentLog || '',
+          agentLogVisible: Boolean(this.adrBacktestNotice?.agentLogVisible),
+          agentFallback: true,
+        }
+      }
+      this.adrAgentRun = null
+      this.adrAgentDraftId = ''
+      this.adrAgentStartedAt = 0
+      await Promise.all([this.loadAdrDrafts(), this.loadAdrCommits()])
+    },
+    async cancelAdrAgentBacktest() {
+      const run = this.adrAgentRun
+      if (!run?.id || this.adrAgentCancelling) return
+      this.adrAgentCancelling = true
+      try {
+        const data = await this.$api.request(`/api/adr/backtest-runs/${encodeURIComponent(run.id)}/cancel`, { method: 'POST' })
+        const latest = data?.run || run
+        this.adrAgentRun = latest
+        if (this.adrAgentRunActive(latest.status)) {
+          this.adrBacktestNotice = { ...(this.adrBacktestNotice || {}), text: this.t('正在取消回测...') }
+          this.scheduleAdrAgentPoll()
+        } else if (latest.status === 'succeeded') {
+          // The run finished before the cancel landed: fetch its canonical result.
+          await this.refreshAdrAgentRun()
+        } else {
+          await this.finishAdrAgentRun(latest, null, this.adrBacktestNotice?.agentLog || '')
+        }
+      } catch (err) {
+        this.adrBacktestNotice = {
+          ...(this.adrBacktestNotice || {}),
+          tone: 'error',
+          text: this.t('取消回测失败：{message}', { message: this.adrErrorMessage(err, '取消回测失败') }),
+        }
+      } finally {
+        this.adrAgentCancelling = false
+      }
+    },
+    toggleAdrAgentLog() {
+      if (!this.adrBacktestNotice) return
+      this.adrBacktestNotice = { ...this.adrBacktestNotice, agentLogVisible: !this.adrBacktestNotice.agentLogVisible }
+    },
+    fallbackAdrAgentToPrompt() {
+      const notice = this.adrBacktestNotice
+      if (!notice?.agentDraftId) return
+      this.clearAdrAgentPoll()
+      this.adrAgentRun = null
+      this.adrAgentStartingDraftId = ''
+      const draft = {
+        id: notice.agentDraftId,
+        backtest: this.adrDetail?.draft?.id === notice.agentDraftId ? this.adrDetail?.backtest : null,
+      }
+      return this.runAdrBacktestForDraft(draft, notice.source || 'draft')
+    },
+    applyAdrAgentSettings(data) {
+      if (!data) return
+      this.adrAgentSettings = data
+      this.adrAgentSettingsForm = {
+        runner: data.runner || 'dsh',
+        command: data.command || '',
+        timeout_seconds: Number(data.timeout_seconds) || 600,
+        fallback_to_prompt: Boolean(data.fallback_to_prompt),
+        write_report: Boolean(data.write_report),
+      }
+    },
+    async loadAdrAgentSettings() {
+      try {
+        const data = await this.$api.get('/api/adr/agent-settings')
+        this.applyAdrAgentSettings(data)
+        this.adrAgentSettingsError = ''
+      } catch (err) {
+        this.adrAgentSettingsError = this.adrErrorMessage(err, '读取 Agent 设置失败')
+      }
+    },
+    async saveAdrAgentSettings() {
+      if (this.adrAgentSettingsSaving) return
+      this.adrAgentSettingsSaving = true
+      this.adrAgentSettingsError = ''
+      this.adrAgentSettingsNotice = ''
+      const form = this.adrAgentSettingsForm
+      try {
+        const data = await this.$api.request('/api/adr/agent-settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runner: form.runner,
+            command: String(form.command || '').trim(),
+            timeout_seconds: Number(form.timeout_seconds) || 600,
+            fallback_to_prompt: Boolean(form.fallback_to_prompt),
+            write_report: Boolean(form.write_report),
+          }),
+        })
+        this.applyAdrAgentSettings(data)
+        this.adrAgentSettingsNotice = this.t('已保存回测 Agent 设置')
+      } catch (err) {
+        this.adrAgentSettingsError = this.adrErrorMessage(err, '保存 Agent 设置失败')
+      } finally {
+        this.adrAgentSettingsSaving = false
+      }
+    },
     async submitAdrReview(action) {
       const draft = this.adrDetail?.draft
       if (!draft?.id || this.adrReviewing) return
@@ -2734,7 +3084,7 @@ export default {
       await this.$runAsync(async () => {
         this.report = await this.$api.get('/api/knowledge', { snapshot_id: this.snapshotId, include_llm: includeLlm, complete: true })
         await Promise.all([this.loadPromptProfiles(), this.loadBatchStatus(), this.loadTerms(), this.loadExplanationStatuses(), this.loadTaxonomyState(), this.loadAdrPrompts(), this.loadAdrDrafts()])
-        if (this.activeSection === 'adr') await Promise.all([this.loadAdrCommits(), this.loadAdrTemplate()])
+        if (this.activeSection === 'adr') await Promise.all([this.loadAdrCommits(), this.loadAdrTemplate(), this.loadAdrAgentSettings()])
         for (const timer of Object.values(this.explanationPollTimers)) clearTimeout(timer)
         this.explanationPollTimers = {}
         this.apiExplanations = {}
@@ -3605,6 +3955,13 @@ td code { color: #666; word-break: break-all; }
 .adr-backtest-notice.warn { border-color: #ffe6a3; background: #fff8e1; color: #795c12; }
 .adr-backtest-notice.error { border-color: #f0c4cd; background: #fdf0f3; color: #b8324a; }
 .adr-backtest-notice .link-button { margin-left: 6px; }
+.adr-agent-log { max-height: 240px; overflow: auto; margin: 8px 0 0; padding: 8px 10px; border: 1px solid #e2e5eb; border-radius: 5px; background: #f5f6f8; color: #333; white-space: pre-wrap; word-break: break-word; font: 10px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.adr-agent-settings { margin-top: 14px; border-top: 1px dashed #d8dee9; padding-top: 10px; }
+.adr-prompt-card .adr-agent-settings > summary { cursor: pointer; color: #2a6496; font-size: 12px; font-weight: 600; }
+.adr-agent-settings-body { display: grid; gap: 8px; margin-top: 8px; }
+.adr-agent-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.adr-agent-settings-flags { display: flex; flex-wrap: wrap; gap: 12px; }
+.adr-agent-settings-body textarea { width: 100%; box-sizing: border-box; }
 .adr-success .link-button { margin-left: 6px; }
 .adr-batch-note { margin: 6px 0 0; color: #555; }
 .adr-member { color: #666; font-size: 11px; }

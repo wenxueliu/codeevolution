@@ -406,6 +406,7 @@ PROVENANCE_FIELDS = (
     "editor",
     "reviewer",
     "reviewed_at",
+    "backtest",
     "exported_at",
 )
 _PROVENANCE_HEADER_RE = re.compile(rf"^{PROVENANCE_KEY}\s*:")
@@ -428,6 +429,16 @@ def _provenance_lines(provenance: dict[str, Any]) -> list[str]:
             if items:
                 rendered = ", ".join(_yaml_scalar(item) for item in items)
                 lines.append(f"  {key}: [{rendered}]")
+            continue
+        if isinstance(value, dict):
+            nested = []
+            for subkey in ("verdict", "confidence", "run_id", "report"):
+                subvalue = value.get(subkey)
+                if subvalue not in (None, ""):
+                    nested.append(f"    {subkey}: {_yaml_scalar(subvalue)}")
+            if nested:
+                lines.append(f"  {key}:")
+                lines.extend(nested)
             continue
         if value in (None, ""):
             continue

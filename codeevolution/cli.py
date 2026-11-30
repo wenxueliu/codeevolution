@@ -388,16 +388,226 @@ def cmd_adr(args):
             _fail("unknown adr template command", 2)
 
         if command == "backtest":
-            result = service.backtest(args.draft_id, force=args.force)
+            mode = getattr(args, "mode", "agent") or "agent"
+            if mode == "prompt":
+                result = service.backtest(args.draft_id, force=args.force)
+                if args.json:
+                    _print_json(result)
+                else:
+                    print(f"verdict={result['verdict']} confidence={result['confidence']}")
+                    for reason in result.get("reasons") or []:
+                        print(f"- {reason}")
+                    if result.get("error_message"):
+                        print(f"error: {result['error_message']}")
+                return
+            from .adr.backtest import BacktestError, BacktestService
+
+            backtests = BacktestService(service)
+            try:
+                run = backtests.start_run(
+                    args.draft_id, runner=getattr(args, "runner", "") or "", mode="agent"
+                )
+                if not getattr(args, "detach", False):
+                    run = backtests.run(run["id"])
+            except BacktestError as error:
+                _fail(str(error), 2)
             if args.json:
-                _print_json(result)
+                _print_json({"run": run, "backtest": backtests.store.get_backtest(run["draft_id"])})
             else:
-                print(f"verdict={result['verdict']} confidence={result['confidence']}")
-                for reason in result.get("reasons") or []:
-                    print(f"- {reason}")
-                if result.get("error_message"):
-                    print(f"error: {result['error_message']}")
+                print(f"run={run['id']} status={run['status']}")
+                if run.get("error_message"):
+                    print(f"error: {run['error_message']}")
+                backtest = backtests.store.get_backtest(run["draft_id"]) or {}
+                if backtest.get("status") == "ready":
+                    print(
+                        f"verdict={backtest['verdict']} confidence={backtest['confidence']}"
+                    )
+                    if backtest.get("report_path"):
+                        print(f"report={backtest['report_path']}")
             return
+
+        if command == "backtest-runs":
+            from .adr.backtest import BacktestError, BacktestService
+
+            backtests = BacktestService(service)
+            sub = getattr(args, "runs_command", "")
+            try:
+                if sub == "list":
+                    result = backtests.list_runs(
+                        draft_id=getattr(args, "draft_id", "") or "",
+                        status=getattr(args, "status", "") or "",
+                        limit=getattr(args, "limit", 20) or 20,
+                    )
+                    if args.json:
+                        _print_json(result)
+                    else:
+                        for item in result["items"]:
+                            print(
+                                f"{item['id']}  {item['status']:<10} {item['mode']:<6} "
+                                f"{item['draft_id']}  {item.get('error_message', '')[:60]}"
+                            )
+                    return
+                run = backtests.get_run(args.run_id)
+                if sub == "show":
+                    _print_json(
+                        {
+                            "run": run,
+                            "backtest": backtests.store.get_backtest(run["draft_id"]),
+                        }
+                    ) if args.json else print(
+                        f"{run['id']} status={run['status']} mode={run['mode']} "
+                        f"runner={run['runner']} error={run.get('error_message', '')}"
+                    )
+                    return
+                if sub == "logs":
+                    payload = backtests.logs(run["id"], tail=getattr(args, "tail", 200))
+                    if args.json:
+                        _print_json(payload)
+                    else:
+                        print(payload["log"])
+                    return
+                if sub == "cancel":
+                    run = backtests.cancel(run["id"])
+                    _print_json(run) if args.json else print(f"{run['id']} -> {run['status']}")
+                    return
+                if sub == "wait":
+                    while run["status"] not in ("succeeded", "failed", "cancelled"):
+                        time.sleep(2)
+                        run = backtests.get_run(run["id"])
+                    payload = {
+                        "run": run,
+                        "backtest": backtests.store.get_backtest(run["draft_id"]),
+                    }
+                    _print_json(payload) if args.json else print(
+                        f"{run['id']} -> {run['status']}"
+                        + (f" ({run['error_message']})" if run.get("error_message") else "")
+                    )
+                    return
+                _fail("unknown backtest-runs command", 2)
+            except BacktestError as error:
+                _fail(str(error), 2)
+
+        if command == "agent":
+            from .adr import agent_tools
+            from .adr.backtest import BacktestError, BacktestService
+            from .adr.backtest_result import BacktestResultError
+
+            backtests = BacktestService(service)
+            sub = getattr(args, "agent_command", "")
+            run_id = getattr(args, "run_id", "") or ""
+            try:
+                if sub == "config":
+                    if (
+                        getattr(args, "runner", None) is not None
+                        or getattr(args, "agent_command_template", None) is not None
+                        or getattr(args, "timeout_seconds", None) is not None
+                        or getattr(args, "idle_timeout_seconds", None) is not None
+                        or getattr(args, "fallback_to_prompt", None) is not None
+                        or getattr(args, "write_report", None) is not None
+                    ):
+                        fields = {}
+                        for key, attribute in (
+                            ("runner", "runner"),
+                            ("command", "agent_command_template"),
+                            ("timeout_seconds", "timeout_seconds"),
+                            ("idle_timeout_seconds", "idle_timeout_seconds"),
+                            ("fallback_to_prompt", "fallback_to_prompt"),
+                            ("write_report", "write_report"),
+                        ):
+                            value = getattr(args, attribute, None)
+                            if value is not None:
+                                fields[key] = value
+                        _print_json(backtests.save_settings(**fields))
+                    else:
+                        _print_json(backtests.settings())
+                    return
+                if not run_id:
+                    _fail("--run-id is required", 2)
+                run = backtests.get_run(run_id)
+                repo_root = Path(run.get("repo_root") or "")
+                if sub == "context":
+                    _print_json(backtests.run_context(run_id))
+                    return
+                if sub == "read":
+                    payload = agent_tools.read_file(
+                        repo_root,
+                        args.path,
+                        start=getattr(args, "start", 1),
+                        end=getattr(args, "end", 0),
+                    )
+                    _print_json(payload)
+                    return
+                if sub == "search":
+                    payload = agent_tools.search(
+                        repo_root,
+                        args.query,
+                        glob=getattr(args, "glob", ""),
+                        max_matches=getattr(args, "max", 50),
+                        regex=getattr(args, "regex", False),
+                        case_sensitive=getattr(args, "case_sensitive", False),
+                    )
+                    _print_json(payload)
+                    return
+                if sub == "git":
+                    _print_json(
+                        agent_tools.git_query(
+                            repo_root,
+                            args.action,
+                            ref=getattr(args, "ref", "HEAD"),
+                            path=getattr(args, "path", ""),
+                            limit=getattr(args, "limit", 20),
+                            start=getattr(args, "start", 1),
+                            end=getattr(args, "end", 40),
+                        )
+                    )
+                    return
+                if sub == "graph":
+                    _print_json(
+                        agent_tools.graph_query(
+                            repo_root,
+                            args.action,
+                            value=getattr(args, "value", ""),
+                            limit=getattr(args, "limit", 30),
+                        )
+                    )
+                    return
+                if sub == "write":
+                    raw = ""
+                    if args.file == "-":
+                        raw = sys.stdin.read()
+                    else:
+                        raw = decode_text_bytes(Path(args.file).read_bytes())[0]
+                    try:
+                        payload = json.loads(raw)
+                    except ValueError as error:
+                        _fail(f"result file is not valid JSON: {error}", 2)
+                    try:
+                        result = backtests.write_result(run_id, payload, origin="cli", raw_text=raw)
+                    except BacktestResultError as error:
+                        _fail(str(error), 2)
+                    except BacktestError as error:
+                        _fail(str(error), 2)
+                    _print_json(
+                        {
+                            "run": result["run"],
+                            "backtest": result["backtest"],
+                            "report_path": result.get("report_path", ""),
+                            "document_error": result.get("document_error", ""),
+                        }
+                    )
+                    return
+                if sub == "fail":
+                    raw = ""
+                    if getattr(args, "raw_file", ""):
+                        raw = decode_text_bytes(Path(args.raw_file).read_bytes())[0]
+                    backtests.fail(run_id, args.message, raw=raw)
+                    _print_json(backtests.get_run(run_id))
+                    return
+                _fail("unknown adr agent command", 2)
+            except agent_tools.AgentToolError as error:
+                _fail(str(error), error.code)
+            except BacktestError as error:
+                _fail(str(error), 2)
 
         if command == "review":
             action = "approve" if args.approve else "reject"
@@ -1798,8 +2008,118 @@ def main():
     backtest = adr_sub.add_parser("backtest", help="Backtest a draft against the current checkout")
     backtest.add_argument("draft_id")
     backtest.add_argument("--force", action="store_true")
+    backtest.add_argument(
+        "--mode",
+        choices=["agent", "prompt"],
+        default="agent",
+        help="agent runs a tool-using agent (default); prompt keeps the legacy one-shot call",
+    )
+    backtest.add_argument("--runner", default="", help="Override the configured agent runner")
+    backtest.add_argument(
+        "--detach",
+        action="store_true",
+        help="Only queue the run; a running web server picks it up",
+    )
     backtest.add_argument("--json", action="store_true")
     backtest.set_defaults(handler=cmd_adr)
+
+    runs = adr_sub.add_parser("backtest-runs", help="Inspect or cancel agent backtest runs")
+    runs_sub = runs.add_subparsers(dest="runs_command", required=True)
+    runs_list = runs_sub.add_parser("list")
+    runs_list.add_argument("--draft-id", default="")
+    runs_list.add_argument("--status", default="", choices=["", "queued", "running", "validating", "succeeded", "failed", "cancelled"])
+    runs_list.add_argument("--limit", type=int, default=20)
+    runs_list.add_argument("--json", action="store_true")
+    runs_list.set_defaults(handler=cmd_adr)
+    for name in ("show", "cancel", "wait"):
+        sub = runs_sub.add_parser(name)
+        sub.add_argument("run_id")
+        sub.add_argument("--json", action="store_true")
+        sub.set_defaults(handler=cmd_adr)
+    runs_logs = runs_sub.add_parser("logs")
+    runs_logs.add_argument("run_id")
+    runs_logs.add_argument("--tail", type=int, default=200)
+    runs_logs.add_argument("--json", action="store_true")
+    runs_logs.set_defaults(handler=cmd_adr)
+
+    agent = adr_sub.add_parser(
+        "agent", help="Read-only repository tools and result submission for the backtest agent"
+    )
+    agent_sub = agent.add_subparsers(dest="agent_command", required=True)
+
+    context = agent_sub.add_parser("context")
+    context.add_argument("--run-id", required=True)
+    context.add_argument("--json", action="store_true")
+    context.set_defaults(handler=cmd_adr)
+
+    read = agent_sub.add_parser("read")
+    read.add_argument("--run-id", required=True)
+    read.add_argument("--path", required=True)
+    read.add_argument("--start", type=int, default=1)
+    read.add_argument("--end", type=int, default=0)
+    read.add_argument("--json", action="store_true")
+    read.set_defaults(handler=cmd_adr)
+
+    search = agent_sub.add_parser("search")
+    search.add_argument("--run-id", required=True)
+    search.add_argument("--query", required=True)
+    search.add_argument("--glob", default="")
+    search.add_argument("--max", type=int, default=50)
+    search.add_argument("--regex", action="store_true")
+    search.add_argument("--case-sensitive", action="store_true")
+    search.add_argument("--json", action="store_true")
+    search.set_defaults(handler=cmd_adr)
+
+    git = agent_sub.add_parser("git")
+    git.add_argument("--run-id", required=True)
+    git.add_argument("--action", choices=["log", "show", "diff", "blame"], default="log")
+    git.add_argument("--ref", default="HEAD")
+    git.add_argument("--path", default="")
+    git.add_argument("--limit", type=int, default=20)
+    git.add_argument("--start", type=int, default=1)
+    git.add_argument("--end", type=int, default=40)
+    git.add_argument("--json", action="store_true")
+    git.set_defaults(handler=cmd_adr)
+
+    graph = agent_sub.add_parser("graph")
+    graph.add_argument("--run-id", required=True)
+    graph.add_argument("--action", choices=["symbol", "callers", "callees", "file"], default="symbol")
+    graph.add_argument("--value", default="")
+    graph.add_argument("--limit", type=int, default=30)
+    graph.add_argument("--json", action="store_true")
+    graph.set_defaults(handler=cmd_adr)
+
+    write = agent_sub.add_parser("write")
+    write.add_argument("--run-id", required=True)
+    write.add_argument("--file", required=True, help="result.json path, or - for stdin")
+    write.add_argument("--json", action="store_true")
+    write.set_defaults(handler=cmd_adr)
+
+    fail = agent_sub.add_parser("fail")
+    fail.add_argument("--run-id", required=True)
+    fail.add_argument("--message", required=True)
+    fail.add_argument("--raw-file", default="")
+    fail.add_argument("--json", action="store_true")
+    fail.set_defaults(handler=cmd_adr)
+
+    agent_config = agent_sub.add_parser("config", help="Show or update the agent runner settings")
+    agent_config.add_argument("--runner", choices=["dsh", "claude", "codex", "custom"], default=None)
+    agent_config.add_argument(
+        "--command", dest="agent_command_template", default=None,
+        help="Command template for the custom runner",
+    )
+    agent_config.add_argument("--timeout-seconds", dest="timeout_seconds", type=int, default=None)
+    agent_config.add_argument(
+        "--idle-timeout-seconds", dest="idle_timeout_seconds", type=int, default=None
+    )
+    agent_config.add_argument(
+        "--fallback-to-prompt", action=argparse.BooleanOptionalAction, default=None
+    )
+    agent_config.add_argument(
+        "--write-report", action=argparse.BooleanOptionalAction, default=None
+    )
+    agent_config.add_argument("--json", action="store_true")
+    agent_config.set_defaults(handler=cmd_adr)
 
     review = adr_sub.add_parser("review", help="Approve or reject an ADR draft")
     review.add_argument("draft_id")

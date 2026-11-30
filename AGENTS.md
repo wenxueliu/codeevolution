@@ -41,7 +41,11 @@ codeevolution adr gen --snapshot-id <id> --history --limit 20
 codeevolution adr gen --snapshot-id <id> --commits <sha1>,<sha2>
 codeevolution adr commits --snapshot-id <id> --scan --limit 50
 codeevolution adr template show --snapshot-id <id>
-codeevolution adr backtest <draft-id>
+codeevolution adr backtest <draft-id> [--mode agent|prompt]
+codeevolution adr backtest-runs list|show|logs|cancel <run-id>
+codeevolution adr agent context|read|search|git|graph --run-id <id>
+codeevolution adr agent write --run-id <id> --file result.json
+codeevolution adr agent config --runner dsh|claude|codex|custom
 codeevolution adr review <draft-id> --approve --rating 4 --comment "同意" --reviewer alice
 codeevolution adr edit <draft-id> --file refined.md --editor alice --note "精简措辞"
 codeevolution adr list --snapshot-id <id>
@@ -138,11 +142,28 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
 - **输出模板**：默认 MADR 4.0，可按服务覆盖；占位符包括 `{{frontmatter}}`、`{{title}}`、
   `{{context}}`、`{{drivers}}`、`{{options}}`、`{{outcome}}`、`{{consequences}}`、
   `{{confirmation}}`、`{{options_detail}}`、`{{evidence}}`，`{{title}}` 必填。
-- **回测**：`adr backtest <draft-id>` 把 ADR 与当前代码证据（evidence 文件、仓库文件清单、
-  最近提交）交给「回测」提示词，输出 verdict（consistent/partial/contradicted/
-  unverifiable）、confidence、理由与证据。提交表格的「回测」按行反馈：无草稿时点击给出
-  「先生成草稿」提示，运行中按钮显示「回测中...」，成功/失败（含模型返回非 JSON）都会在
-  表格上方显示内联结果或错误，不再出现点击后毫无反应的静默状态。
+- **回测（Agent 优先）**：`adr backtest <draft-id> --mode agent`（默认）为每个草稿创建
+  一条持久化的 `adr_backtest_runs`，由后台 worker 启动带工具的 Agent 子进程；Agent 通过
+  `adr agent context/read/search/git/graph` 读取仓库（`.codegraph/codegraph.db` 可用时优先
+  查代码图），把结构化结果写入 run 工作区的 `result.json`，再调用 `adr agent write` 提交。
+  服务端校验 schema v2、证据路径必须位于仓库内且行号有效，然后：
+  1. 写入 `adr_backtests`（verdict/confidence/reasons/evidence/claims/contradictions/
+     checked/limitations，`mode=agent`、`run_id`）；
+  2. 在 ADR 草稿末尾同步 `<!-- codeevolution:backtest:start/end -->` 包裹的「回测记录」，
+     导出时随 ADR 进入 `docs/adr`；若草稿此前已审批，内容变化会按「编辑」语义重置审批；
+  3. 在 `docs/adr/backtests/` 写入独立报告（导出时重命名为 `<NNNN>-<slug>.backtest.md`），
+     并在导出 frontmatter 的 `provenance.backtest` 记录 verdict/confidence/run_id/report。
+  Runner 支持 `dsh`（默认 `dsh headless`）、`claude`、`codex` 与自定义命令，可用
+  `adr agent config` 或 `GET/PUT /api/adr/agent-settings` 配置；超时（默认 600s）、空闲超时
+  （180s）、并发、失败回落提示词模式、是否写报告均可配置。Web 提交表格的「回测」走异步
+  run：显示「回测中...」、已耗时、取消与日志入口；无草稿时点击给出「先生成草稿」提示，
+  失败/取消不再静默。
+- **提示词回测（兼容）**：`adr backtest <draft-id> --mode prompt` 保留原来的一次性提示词
+  调用（`POST /api/adr/drafts/{id}/backtest`），同样会同步 ADR 回测记录与报告；Agent runner
+  不可用且配置 `fallback_to_prompt=true` 时自动回落到该模式（run 的 `mode=prompt`）。
+- **Agent 审计**：`adr_backtest_runs` 保存 workspace、命令、exit code、耗时、取消标记、
+  `result_digest`、日志路径；`adr backtest-runs show/logs` 与
+  `GET /api/adr/backtest-runs/{id}` 可查看，服务重启会把中断的 run 标为 failed 并重排 queued。
 - **人工审批**：`adr review <draft-id> --approve|--reject [--rating 1-5] [--comment]
   [--reviewer]`；审批后才允许 `adr export` 写入仓库 `docs/adr` 并重建索引（未审批返回 409）。
 - **精修与版本**：`adr edit <draft-id> --file refined.md [--title] [--editor] [--note]`
@@ -167,7 +188,9 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
 
 所有状态机数据落在 `~/.codeevolution/adr.db`（`adr_prompts` / `adr_generations` /
 `adr_drafts` / `adr_draft_revisions` / `adr_templates` / `adr_commit_scans` /
-`adr_commit_overrides` / `adr_backtests`）。分析发布时仍会读取
+`adr_commit_overrides` / `adr_backtests` / `adr_backtest_runs` / `adr_agent_settings`）；
+Agent run 的工作区、任务书、`result.json` 与日志位于
+`~/.codeevolution/adr-backtest-runs/<run-id>/`。分析发布时仍会读取
 仓库已有 ADR 进入 Snapshot facts（`-s adr`）并执行 R1/R2 结构校验；旧 Snapshot 返回
 `available: false` 而不是报错。
 

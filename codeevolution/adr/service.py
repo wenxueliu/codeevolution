@@ -28,6 +28,8 @@ from ..semantic.config import get_llm_config
 from ..semantic.json_parser import parse_json
 from ..text_encoding import decode_text_bytes
 from . import git_source
+from .backtest_docs import promote_report, remove_report, sync_draft_section, write_report
+from .backtest_result import render_adr_section
 from .domain import (
     DEFAULT_ADR_TEMPLATE,
     GENERATION_KINDS,
@@ -1006,6 +1008,10 @@ class AdrService:
         draft = self.store.get_draft(draft_id)
         if draft is None:
             raise AdrServiceError("draft not found", status=404)
+        if draft.get("exported_path"):
+            raise AdrServiceError(
+                "已导出的 ADR 不能再回测；如需重新验证请删除草稿后重新生成", status=409
+            )
         existing = self.store.get_backtest(draft_id)
         if existing is not None and not force:
             return existing
@@ -1081,7 +1087,7 @@ class AdrService:
             confidence = None
         reasons = parsed.get("reasons") if isinstance(parsed.get("reasons"), list) else []
         evidence = parsed.get("evidence") if isinstance(parsed.get("evidence"), list) else []
-        return self.store.upsert_backtest(
+        record = self.store.upsert_backtest(
             {
                 "draft_id": draft_id,
                 "status": "ready",
@@ -1095,8 +1101,62 @@ class AdrService:
                 "prompt_rendered": rendered,
                 "raw_response": raw[:200_000],
                 "duration_ms": duration,
+                "mode": "prompt",
             }
         )
+        return self._attach_backtest_documents(draft, record)
+
+    @staticmethod
+    def _adr_directory(repo_root: Path) -> Path:
+        return next(
+            (
+                repo_root / candidate
+                for candidate in EXPORT_DIR_CANDIDATES
+                if (repo_root / candidate).is_dir()
+            ),
+            repo_root / "docs" / "adr",
+        )
+
+    def _attach_backtest_documents(
+        self, draft: dict[str, Any], record: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Reflect a ready result into the ADR draft and the repository report."""
+        if record.get("status") != "ready":
+            return record
+        try:
+            repo_root = self._repo_root(self.member(draft["member_id"]))
+            result = {
+                "verdict": record.get("verdict", ""),
+                "confidence": record.get("confidence"),
+                "summary": record.get("recommendation") or "",
+                "reasons": record.get("reasons") or [],
+                "evidence": record.get("evidence") or [],
+                "claims": record.get("claims") or [],
+                "contradictions": record.get("contradictions") or [],
+                "checked": record.get("checked") or [],
+                "limitations": record.get("limitations") or [],
+                "recommendation": record.get("recommendation") or "",
+            }
+            section = render_adr_section(
+                result,
+                mode=record.get("mode", "prompt"),
+                created_at=record.get("created_at", ""),
+            )
+            updated = sync_draft_section(self.store, draft, section)
+            if self.store.agent_settings().get("write_report", True):
+                report_path = write_report(
+                    repo_root,
+                    self._adr_directory(repo_root),
+                    updated,
+                    result,
+                    report_path=str(record.get("report_path") or ""),
+                )
+                self.store.update_backtest_report(draft["id"], report_path)
+                record = self.store.get_backtest(draft["id"]) or record
+        except Exception as error:  # a stored result must survive document errors
+            logger.exception("backtest document sync failed for draft %s", draft["id"])
+            record["document_error"] = str(error)
+        return record
 
     def _backtest_evidence(self, repo_root: Path, generation: dict[str, Any]) -> str:
         parsed = generation.get("parsed") if isinstance(generation.get("parsed"), dict) else {}
@@ -1225,7 +1285,18 @@ class AdrService:
             edited_at=_now(),
         )
         # A backtest describes the previous text; require a fresh run.
+        stale = self.store.get_backtest(draft_id) or {}
         self.store.delete_backtest_for_draft(draft_id)
+        if stale.get("report_path"):
+            try:
+                repo_root = self._repo_root(self.member(draft["member_id"]))
+                remove_report(
+                    repo_root, self._adr_directory(repo_root), stale["report_path"]
+                )
+            except Exception:
+                logger.warning(
+                    "could not remove stale backtest report for draft %s", draft_id
+                )
         return {
             "draft": updated,
             "revisions": self.store.list_revisions(draft_id),
@@ -1689,7 +1760,7 @@ class AdrService:
             for item in (parsed.get("evidence") or [])
             if isinstance(item, dict) and item.get("path")
         ]
-        return {
+        provenance = {
             "tool": "codeevolution",
             "draft_id": draft["id"],
             "generation_id": draft.get("generation_id", ""),
@@ -1704,6 +1775,15 @@ class AdrService:
             "reviewed_at": draft.get("reviewed_at") or "",
             "exported_at": _now(),
         }
+        backtest = self.store.get_backtest(draft["id"]) or {}
+        if backtest.get("status") == "ready":
+            provenance["backtest"] = {
+                "verdict": backtest.get("verdict", ""),
+                "confidence": backtest.get("confidence"),
+                "run_id": backtest.get("run_id", ""),
+                "report": backtest.get("report_path", ""),
+            }
+        return provenance
 
     def export_draft(self, draft_id: str) -> dict[str, Any]:
         draft = self.store.get_draft(draft_id)
@@ -1753,11 +1833,24 @@ class AdrService:
         )
         relative = target.relative_to(repo_root).as_posix()
         updated = self.store.mark_exported(draft_id, relative)
+        # Move a pre-export report (draft-<slug>.backtest.md) next to the
+        # numbered ADR file so the repository keeps one stable report name.
+        backtest = self.store.get_backtest(draft_id) or {}
+        report_path = str(backtest.get("report_path") or "")
+        if report_path:
+            promoted = promote_report(
+                repo_root, directory, draft, target, current_report=report_path
+            )
+            if promoted != report_path:
+                self.store.update_backtest_report(draft_id, promoted)
         return {
             "draft": updated,
             "path": str(target),
             "relative_path": relative,
             "index_path": str(index_path),
+            "report_path": self.store.get_backtest(draft_id).get("report_path", "")
+            if self.store.get_backtest(draft_id)
+            else "",
         }
 
 

@@ -1,0 +1,323 @@
+"""API integration coverage for agent-driven ADR backtests.
+
+A deterministic fake agent (a small Python script) stands in for the real CLI
+agent: it reads the run workspace, writes result.json and exits.  The tests
+exercise the durable run, validation, ADR section sync, report file and export
+provenance, plus the failure path for fabricated evidence.
+"""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from codeevolution.adr.backtest import BacktestScheduler, BacktestService
+from codeevolution.adr.service import AdrService
+from codeevolution.adr.store import AdrStore
+from codeevolution.api import create_app
+
+DRAFT_MARKDOWN = """---
+status: proposed
+date: 2026-11-30
+---
+
+# 引入支付网关适配器
+
+## Context and Problem Statement
+
+支付渠道需要独立演进。
+
+## Decision Outcome
+
+Chosen option: "适配器"
+"""
+
+
+class SyncScheduler:
+    def __init__(self, service):
+        self.service = service
+
+    def start(self):
+        pass
+
+    def close(self):
+        pass
+
+    def submit(self, generation_id):
+        self.service.run(generation_id)
+
+
+def _git(repo, *args):
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=dev", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def _fake_agent(path: Path, result: dict, *, exit_code: int = 0) -> str:
+    path.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "workspace = Path(os.environ['CODE_EVOLUTION_WORKSPACE'])\n"
+        f"payload = json.loads({json.dumps(json.dumps(result, ensure_ascii=False))})\n"
+        "(workspace / 'result.json').write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')\n"
+        f"print('fake agent done')\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    return path.as_posix()
+
+
+def _setup(tmp_path, result: dict, completer=None, scheduler=None):
+    repo = tmp_path / "repo"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "payments.py").write_text(
+        "def pay():\n    return 'ok'\n", encoding="utf-8"
+    )
+    _git(repo, "init", "-q")
+    _git(repo, "add", "app/payments.py")
+    _git(repo, "commit", "-qm", "feat: payments")
+
+    store = AdrStore(tmp_path / "data" / "adr.db")
+    member = SimpleNamespace(
+        id="member-1", display_name="shop", registered_path=str(repo)
+    )
+    service = AdrService(store, lambda mid: member if mid == member.id else None, completer)
+    generation = store.create_generation(
+        member_id="member-1",
+        source_kind="text",
+        source_ref="决策",
+        source_payload={"text": {"text": "决策"}},
+        source_digest="sha256:x",
+        status="succeeded",
+    )
+    draft = store.create_draft(
+        generation_id=generation["id"],
+        member_id="member-1",
+        source_kind="text",
+        source_ref="决策",
+        title="引入支付网关适配器",
+        slug="add-payment-gateway-adapter",
+        markdown=DRAFT_MARKDOWN,
+        status="proposed",
+        confidence=0.8,
+    )
+    snapshot_store = SimpleNamespace(
+        get_snapshot=lambda snapshot_id: SimpleNamespace(member_id="member-1")
+    )
+    runtime = SimpleNamespace(store=snapshot_store, start=lambda: None, close=lambda: None)
+    dependencies = {
+        "adr_store": store,
+        "adr_service": service,
+        "adr_scheduler": SyncScheduler(service),
+        "snapshot_runtime": runtime,
+    }
+    if scheduler is not None:
+        dependencies["backtest_scheduler"] = scheduler
+    app = create_app(dependencies)
+    agent_script = _fake_agent(tmp_path / "fake_agent.py", result)
+    return repo, store, service, draft, agent_script, TestClient(app)
+
+
+VALID_RESULT = {
+    "schema_version": 2,
+    "verdict": "consistent",
+    "confidence": 0.92,
+    "summary": "支付适配器已经在代码中实现。",
+    "claims": [{"claim": "存在支付适配入口", "status": "supported", "evidence": [0]}],
+    "reasons": ["app/payments.py 提供了 pay() 入口"],
+    "evidence": [{"path": "app/payments.py", "line": 1, "note": "适配器入口"}],
+    "recommendation": "无需调整。",
+    "checked": ["读取 app/payments.py"],
+    "limitations": [],
+}
+
+
+def _configure(client, agent_script: str):
+    response = client.put(
+        "/api/adr/agent-settings",
+        json={
+            "runner": "custom",
+            "command": f"{sys.executable} {agent_script}",
+            "timeout_seconds": 60,
+            "idle_timeout_seconds": 60,
+            "write_report": True,
+            "fallback_to_prompt": False,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+def _run_backtest(client, draft_id: str):
+    created = client.post(
+        "/api/adr/backtest-runs", json={"draft_id": draft_id, "mode": "agent"}
+    )
+    assert created.status_code == 202, created.text
+    run_id = created.json()["run"]["id"]
+    return client.get(f"/api/adr/backtest-runs/{run_id}").json()
+
+
+def test_agent_backtest_syncs_adr_section_report_and_export(tmp_path):
+    repo, _store, _service, draft, agent_script, client = _setup(tmp_path, VALID_RESULT)
+    with client:
+        _configure(client, agent_script)
+        payload = _run_backtest(client, draft["id"])
+
+        run = payload["run"]
+        assert run["status"] == "succeeded", run.get("error_message")
+        assert payload["backtest"]["verdict"] == "consistent"
+        assert payload["backtest"]["mode"] == "agent"
+        assert payload["backtest"]["run_id"] == run["id"]
+        assert payload["backtest"]["claims"][0]["status"] == "supported"
+        assert payload["backtest"]["report_path"].startswith("docs/adr/backtests/")
+        assert (repo / payload["backtest"]["report_path"]).is_file()
+
+        updated = client.get(f"/api/adr/drafts/{draft['id']}").json()["draft"]
+        assert "<!-- codeevolution:backtest:start -->" in updated["markdown"]
+        assert "支付适配器已经在代码中实现" in updated["markdown"]
+        assert updated["review_status"] == "pending"
+
+        # The run/list endpoints expose the audit trail and log.
+        client.post(
+            f"/api/adr/drafts/{draft['id']}/review",
+            json={"action": "approve", "reviewer": "alice"},
+        )
+        exported = client.post(f"/api/adr/drafts/{draft['id']}/export").json()
+        content = Path(exported["path"]).read_text(encoding="utf-8")
+        assert "  backtest:" in content
+        assert 'verdict: "consistent"' in content
+        assert 'run_id: "' in content
+        assert (repo / exported["report_path"]).is_file()
+        assert exported["report_path"].endswith(".backtest.md")
+        assert "draft-" not in Path(exported["report_path"]).name
+
+        listing = client.get(
+            "/api/adr/backtest-runs", params={"draft_id": draft["id"]}
+        ).json()
+        assert listing["items"][0]["id"] == run["id"]
+        logs = client.get(f"/api/adr/backtest-runs/{run['id']}/logs").json()
+        assert "fake agent done" in logs["log"]
+
+
+def test_agent_backtest_rejects_evidence_outside_repo(tmp_path):
+    bad = {
+        **VALID_RESULT,
+        "evidence": [{"path": "../escape.py", "line": 1, "note": "伪造证据"}],
+    }
+    _repo, _store, _service, draft, agent_script, client = _setup(tmp_path, bad)
+    with client:
+        _configure(client, agent_script)
+        payload = _run_backtest(client, draft["id"])
+        assert payload["run"]["status"] == "failed"
+        assert "仓库内" in payload["run"]["error_message"]
+        assert payload["backtest"] is None
+        unchanged = client.get(f"/api/adr/drafts/{draft['id']}").json()["draft"]
+        assert "codeevolution:backtest:start" not in unchanged["markdown"]
+
+
+def test_agent_backtest_falls_back_to_prompt_when_runner_missing(tmp_path):
+    prompt_reply = json.dumps(
+        {
+            "verdict": "partial",
+            "confidence": 0.55,
+            "reasons": ["fallback prompt ran"],
+            "evidence": [{"path": "app/payments.py", "line": 1, "note": "入口"}],
+            "recommendation": "补全实现",
+        },
+        ensure_ascii=False,
+    )
+    _repo, _store, service, draft, _agent_script, client = _setup(
+        tmp_path, VALID_RESULT, completer=lambda prompt: prompt_reply
+    )
+    with client:
+        response = client.put(
+            "/api/adr/agent-settings",
+            json={
+                "runner": "custom",
+                "command": "",
+                "timeout_seconds": 60,
+                "fallback_to_prompt": True,
+                "write_report": False,
+            },
+        )
+        assert response.status_code == 200
+        payload = _run_backtest(client, draft["id"])
+        run = payload["run"]
+        assert run["status"] == "succeeded", run.get("error_message")
+        assert run["mode"] == "prompt"
+        assert "未配置 command" in run["error_message"]
+        assert payload["backtest"]["verdict"] == "partial"
+        assert payload["backtest"]["mode"] == "prompt"
+
+
+def test_agent_settings_round_trip(tmp_path):
+    _repo, _store, _service, _draft, _agent_script, client = _setup(tmp_path, VALID_RESULT)
+    with client:
+        response = client.put(
+            "/api/adr/agent-settings",
+            json={"runner": "claude", "timeout_seconds": 120, "write_report": False},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["runner"] == "claude"
+        assert payload["timeout_seconds"] == 120
+        assert payload["write_report"] is False
+        assert "available_runners" in payload
+
+def test_agent_backtest_can_be_cancelled(tmp_path):
+    slow_script = tmp_path / "slow_agent.py"
+    slow_script.write_text(
+        "import time\nprint('slow agent started')\ntime.sleep(60)\n",
+        encoding="utf-8",
+    )
+    repo, store, service, draft, _agent_script, _client = _setup(
+        tmp_path, VALID_RESULT
+    )
+    scheduler = BacktestScheduler(BacktestService(service), workers=1)
+    client = TestClient(
+        create_app(
+            {
+                "adr_store": store,
+                "adr_service": service,
+                "adr_scheduler": SyncScheduler(service),
+                "backtest_scheduler": scheduler,
+                "snapshot_runtime": SimpleNamespace(
+                    store=SimpleNamespace(
+                        get_snapshot=lambda snapshot_id: SimpleNamespace(member_id="member-1")
+                    ),
+                    start=lambda: None,
+                    close=lambda: None,
+                ),
+            }
+        )
+    )
+    with client:
+        _configure(client, slow_script.as_posix())
+        created = client.post(
+            "/api/adr/backtest-runs", json={"draft_id": draft["id"], "mode": "agent"}
+        )
+        assert created.status_code == 202
+        run_id = created.json()["run"]["id"]
+        status = "queued"
+        for _ in range(50):
+            payload = client.get(f"/api/adr/backtest-runs/{run_id}").json()
+            status = payload["run"]["status"]
+            if status == "running":
+                break
+            time.sleep(0.1)
+        assert status == "running"
+        cancelled = client.post(f"/api/adr/backtest-runs/{run_id}/cancel").json()["run"]
+        assert cancelled["cancel_requested"] == 1
+        for _ in range(80):
+            payload = client.get(f"/api/adr/backtest-runs/{run_id}").json()
+            if payload["run"]["status"] in ("cancelled", "failed"):
+                break
+            time.sleep(0.1)
+        assert payload["run"]["status"] == "cancelled", payload["run"]
+        assert payload["backtest"] is None
+        scheduler.close()

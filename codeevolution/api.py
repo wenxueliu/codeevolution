@@ -72,6 +72,8 @@ _api_explanation_batch_scheduler = None
 _adr_store = None
 _adr_service = None
 _adr_scheduler = None
+_backtest_service = None
+_backtest_scheduler = None
 _snapshot_runtime: SnapshotRuntime | None = None
 _request_dependencies: ContextVar[dict] = ContextVar("codeevolution_dependencies", default={})
 _explanation_generation_lock = threading.Lock()
@@ -221,6 +223,22 @@ class AdrDraftUpdateRequest(BaseModel):
 
 class AdrBacktestRequest(BaseModel):
     force: bool = False
+
+
+class AdrBacktestRunRequest(BaseModel):
+    draft_id: str = Field(min_length=1, max_length=200)
+    runner: str = Field(default="", max_length=40)
+    mode: str = Field(default="agent", pattern="^(agent|prompt)$")
+
+
+class AdrAgentSettingsRequest(BaseModel):
+    runner: str | None = Field(default=None, pattern="^(dsh|claude|codex|custom)$")
+    command: str | None = Field(default=None, max_length=4000)
+    timeout_seconds: int | None = Field(default=None, ge=30, le=3600)
+    idle_timeout_seconds: int | None = Field(default=None, ge=15, le=1800)
+    max_concurrency: int | None = Field(default=None, ge=1, le=8)
+    fallback_to_prompt: bool | None = None
+    write_report: bool | None = None
 
 
 class AdrGenerationRequest(BaseModel):
@@ -693,6 +711,57 @@ def get_adr_scheduler():
 
         _adr_scheduler = AdrScheduler(get_adr_service())
     return _adr_scheduler
+
+
+def get_backtest_service():
+    global _backtest_service
+    dependencies = _request_dependencies.get()
+    if injected := dependencies.get("backtest_service"):
+        return injected
+    adr_service = dependencies.get("adr_service")
+    if adr_service is not None:
+        # Injected services (tests, embedders) get their own backtest facade so
+        # a global instance never outlives them.
+        from .adr.backtest import BacktestService
+
+        return BacktestService(adr_service)
+    if _backtest_service is None:
+        from .adr.backtest import BacktestService
+
+        _backtest_service = BacktestService(get_adr_service())
+    return _backtest_service
+
+
+class _InlineBacktestScheduler:
+    """Runs a queued backtest inline (injected test/embedder services)."""
+
+    def __init__(self, service):
+        self.service = service
+
+    def start(self):
+        pass
+
+    def close(self):
+        pass
+
+    def submit(self, run_id):
+        return self.service.run(run_id)
+
+
+def get_backtest_scheduler():
+    global _backtest_scheduler
+    dependencies = _request_dependencies.get()
+    if injected := dependencies.get("backtest_scheduler"):
+        return injected
+    if dependencies.get("adr_service") is not None:
+        return _InlineBacktestScheduler(get_backtest_service())
+    if _backtest_scheduler is None:
+        from .adr.backtest import BacktestScheduler
+
+        service = get_backtest_service()
+        workers = int(service.settings().get("max_concurrency") or 2)
+        _backtest_scheduler = BacktestScheduler(service, workers=workers)
+    return _backtest_scheduler
 
 
 def _adr_member_id(snapshot_id: str, member_id: str) -> str:
@@ -2199,6 +2268,87 @@ def backtest_adr_draft(draft_id: str, request: AdrBacktestRequest | None = None)
         raise HTTPException(error.status, str(error)) from error
 
 
+@app.post("/api/adr/backtest-runs", status_code=202)
+def create_adr_backtest_run(request: AdrBacktestRunRequest):
+    from .adr.backtest import BacktestError
+
+    service = get_backtest_service()
+    try:
+        run = service.start_run(request.draft_id, runner=request.runner, mode=request.mode)
+    except BacktestError as error:
+        raise HTTPException(error.status, str(error)) from error
+    if run["status"] == "queued":
+        scheduler = get_backtest_scheduler()
+        submit = getattr(scheduler, "submit", None)
+        if callable(submit):
+            submit(run["id"])
+        else:  # injected test schedulers may not implement backtests
+            service.run(run["id"])
+    return {"run": run}
+
+
+@app.get("/api/adr/backtest-runs")
+def list_adr_backtest_runs(
+    draft_id: str = Query("", max_length=200),
+    status: str = Query("", max_length=40),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return get_backtest_service().list_runs(
+        draft_id=draft_id, status=status, limit=limit, offset=offset
+    )
+
+
+@app.get("/api/adr/backtest-runs/{run_id}")
+def get_adr_backtest_run(run_id: str, tail: int = Query(80, ge=0, le=1000)):
+    from .adr.backtest import BacktestError
+
+    service = get_backtest_service()
+    try:
+        run = service.get_run(run_id)
+        payload = {
+            "run": run,
+            "backtest": service.store.get_backtest(run["draft_id"]),
+            "draft": service.store.get_draft(run["draft_id"]),
+            "log": service.logs(run_id, tail=tail)["log"] if tail else "",
+        }
+    except BacktestError as error:
+        raise HTTPException(error.status, str(error)) from error
+    return payload
+
+
+@app.get("/api/adr/backtest-runs/{run_id}/logs")
+def get_adr_backtest_run_logs(run_id: str, tail: int = Query(200, ge=1, le=1000)):
+    from .adr.backtest import BacktestError
+
+    try:
+        return get_backtest_service().logs(run_id, tail=tail)
+    except BacktestError as error:
+        raise HTTPException(error.status, str(error)) from error
+
+
+@app.post("/api/adr/backtest-runs/{run_id}/cancel")
+def cancel_adr_backtest_run(run_id: str):
+    from .adr.backtest import BacktestError
+
+    try:
+        return {"run": get_backtest_service().cancel(run_id)}
+    except BacktestError as error:
+        raise HTTPException(error.status, str(error)) from error
+
+
+@app.get("/api/adr/agent-settings")
+def get_adr_agent_settings():
+    return get_backtest_service().settings()
+
+
+@app.put("/api/adr/agent-settings")
+def save_adr_agent_settings(request: AdrAgentSettingsRequest):
+    return get_backtest_service().save_settings(
+        **{key: value for key, value in request.model_dump().items() if value is not None}
+    )
+
+
 @app.post("/api/adr/drafts/{draft_id}/review")
 def review_adr_draft(draft_id: str, request: AdrReviewRequest):
     try:
@@ -3286,6 +3436,7 @@ _route_app = app
 @asynccontextmanager
 async def _lifespan(application):
     global _audit_store, _ui_test_store, _adr_store, _adr_service, _adr_scheduler
+    global _backtest_service, _backtest_scheduler
     global _explanation_snapshot_store, _term_store
     global _api_explanation_batch_scheduler
     runtime = application.state.dependencies.get("snapshot_runtime")
@@ -3303,6 +3454,11 @@ async def _lifespan(application):
         adr_scheduler = get_adr_scheduler()
     if adr_scheduler is not None and hasattr(adr_scheduler, "start"):
         adr_scheduler.start()
+    backtest_scheduler = application.state.dependencies.get("backtest_scheduler")
+    if backtest_scheduler is None and application.state.use_default_snapshot_runtime:
+        backtest_scheduler = get_backtest_scheduler()
+    if backtest_scheduler is not None and hasattr(backtest_scheduler, "start"):
+        backtest_scheduler.start()
     yield
     owned_batch_scheduler = batch_scheduler is _api_explanation_batch_scheduler
     if batch_scheduler is not None and hasattr(batch_scheduler, "close"):
@@ -3317,6 +3473,13 @@ async def _lifespan(application):
         adr_scheduler.close()
     if owned_adr_scheduler:
         _adr_scheduler = None
+    owned_backtest_scheduler = backtest_scheduler is _backtest_scheduler
+    if backtest_scheduler is not None and hasattr(backtest_scheduler, "close"):
+        backtest_scheduler.close()
+    if owned_backtest_scheduler:
+        _backtest_scheduler = None
+    if _backtest_service is not None:
+        _backtest_service = None
     if _adr_service is not None:
         _adr_service = None
     if _adr_store is not None:
