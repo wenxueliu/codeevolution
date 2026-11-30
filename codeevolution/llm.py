@@ -2,23 +2,19 @@
 
 Phase 3 — requires LLM for semantic understanding:
 
-  1. Business naming       — what does this function DO in business terms?
-  2. Business rules        — extract validation, conditions, transformations
-  3. Error scenarios       — catalog error types and triggering conditions
-  4. State machine         — detect state enums and their transition graph
-  5. Architecture decisions — extract design rationale from comments/docs
+  1. Error scenarios       — catalog error types and triggering conditions
+  2. State machine         — detect state enums and their transition graph
+  3. Architecture decisions — extract design rationale from comments/docs
 
 All models are accessed through OpenAI-compatible API.
 Set OPENAI_API_KEY in the environment.
 Model can be overridden via CODEEVOLUTION_LLM_MODEL.
 """
 
-from concurrent.futures import ThreadPoolExecutor
-
 from .semantic.client import OpenAILLMClient
 from .semantic.config import get_llm_config
 from .semantic.json_parser import parse_json
-from .semantic.models import BusinessDescription, BusinessRule, ErrorScenario, StateMachineDef
+from .semantic.models import ErrorScenario, StateMachineDef
 
 # ── Configuration ──────────────────────────────────────────────────────
 
@@ -53,154 +49,7 @@ def _parse_json(content: str | None) -> dict | None:
     return parse_json(content)
 
 
-# ── 1. Business naming ─────────────────────────────────────────────────
-
-
-def explain_business_purpose(
-    func_name: str,
-    signature: str | None,
-    docstring: str | None,
-    decorators: list[str] | None,
-    file_path: str,
-    source_snippet: str | None = None,
-    callee_names: list[str] | None = None,
-    caller_names: list[str] | None = None,
-) -> BusinessDescription | None:
-    """Generate a business-level description of what a function does.
-
-    Uses function metadata + surrounding context to produce a description
-    suitable for product managers and architects.
-    """
-    config = _get_llm_config()
-    if not config:
-        return None
-
-    # Build context
-    parts = [f"Function: {func_name}"]
-    if signature:
-        parts.append(f"Signature: {signature}")
-    if docstring:
-        parts.append(f"Docstring: {docstring}")
-    if decorators:
-        parts.append(f"Decorators: {', '.join(decorators)}")
-    parts.append(f"File: {file_path}")
-    if source_snippet:
-        # Truncate to ~2000 chars for token budget
-        parts.append(f"Source:\n```\n{source_snippet[:2000]}\n```")
-    if callee_names:
-        parts.append(f"Calls (downstream): {', '.join(callee_names[:15])}")
-    if caller_names:
-        parts.append(f"Called by (upstream): {', '.join(caller_names[:15])}")
-
-    prompt = f"""You analyze code to extract business knowledge for product managers.
-
-Given the following function metadata, explain what business purpose this function serves.
-
-Context:
-{chr(10).join(parts)}
-
-Output JSON:
-{{
-  "summary_en": "1-2 sentence English summary of what this function does in business terms",
-  "summary_zh": "1-2 sentence Chinese summary",
-  "business_domain": "Which business domain does this belong to? (e.g. 'User Management', 'Payment', 'Order Processing', 'Inventory', 'Reporting')",
-  "role": "What role does this function play? One of: 'Entry Point' (receives external requests), 'Business Logic' (orchestrates domain operations), 'Data Access' (reads/writes data), 'Integration' (calls external services), 'Middleware' (cross-cutting concern), 'Utility' (helper function)",
-  "key_responsibilities": ["short phrase describing one key responsibility", ...]
-}}
-
-JSON:"""
-
-    response = _call_llm(prompt, max_tokens=500, temperature=0.2)
-    data = _parse_json(response)
-    if not data or "raw" in data:
-        return None
-
-    return BusinessDescription(
-        function_name=func_name,
-        summary_en=data.get("summary_en", ""),
-        summary_zh=data.get("summary_zh", ""),
-        business_domain=data.get("business_domain", ""),
-        role=data.get("role", ""),
-        key_responsibilities=data.get("key_responsibilities", []),
-    )
-
-
-# ── 2. Business rules ──────────────────────────────────────────────────
-
-
-def extract_business_rules(
-    func_name: str,
-    source_snippet: str,
-    file_path: str = "",
-) -> list[BusinessRule]:
-    """Extract business rules from a function's source code.
-
-    Identifies validation gates, state-dependent logic, and business
-    invariants embedded in if-else branches and assertions.
-    """
-    config = _get_llm_config()
-    if not config:
-        return []
-
-    prompt = f"""You analyze code to extract business rules. A business rule is an explicit check or condition that enforces a business constraint.
-
-Analyze this function and extract ALL business rules:
-
-Function: {func_name}
-File: {file_path}
-
-Source code:
-```
-{source_snippet[:3000]}
-```
-
-For each business rule found, output JSON:
-{{
-  "rules": [
-    {{
-      "rule_type": "validation|transformation|authorization|workflow|calculation",
-      "description_en": "What this rule enforces in plain English",
-      "description_zh": "Chinese description",
-      "condition": "The if-condition, guard clause, or check being performed",
-      "failure_mode": "What happens when the rule is violated (throw exception, return error, redirect, silently default)"
-    }}
-  ]
-}}
-
-Focus on BUSINESS rules, not technical details. Skip null checks, type checks, and framework boilerplate. Look for:
-- Validation of business data (e.g., "order total must be > 0")
-- Authorization checks (e.g., "only admins can cancel orders")
-- Business state transitions (e.g., "shipped orders cannot be cancelled")
-- Calculation rules (e.g., "discount is capped at 20%")
-- Workflow rules (e.g., "approval required above $1000")
-
-If no business rules are found, return {{"rules": []}}.
-
-JSON:"""
-
-    response = _call_llm(prompt, max_tokens=600, temperature=0.1)
-    data = _parse_json(response)
-    if not data:
-        return []
-
-    rules_data = data.get("rules", [])
-    if isinstance(rules_data, str):  # LLM sometimes returns rules as a string
-        return []
-
-    return [
-        BusinessRule(
-            function_name=func_name,
-            rule_type=r.get("rule_type", "validation"),
-            description_en=r.get("description_en", ""),
-            description_zh=r.get("description_zh", ""),
-            condition=r.get("condition", ""),
-            failure_mode=r.get("failure_mode", ""),
-        )
-        for r in rules_data
-    ]
-
-
-# ── 3. Error scenarios ─────────────────────────────────────────────────
+# ── 1. Error scenarios ─────────────────────────────────────────────────
 
 
 def extract_error_scenarios(
@@ -266,7 +115,7 @@ JSON:"""
     ]
 
 
-# ── 4. State machine ───────────────────────────────────────────────────
+# ── 2. State machine ───────────────────────────────────────────────────
 
 
 def detect_state_machine(
@@ -342,7 +191,7 @@ JSON:"""
     )
 
 
-# ── 5. Architecture decisions ──────────────────────────────────────────
+# ── 3. Architecture decisions ──────────────────────────────────────────
 
 
 def extract_architecture_notes(
@@ -401,66 +250,3 @@ JSON:"""
 
     response = _call_llm(prompt, max_tokens=500, temperature=0.2)
     return _parse_json(response)
-
-
-# ── Batch processing ────────────────────────────────────────────────────
-
-
-def batch_explain_functions(
-    functions: list[dict],
-    max_concurrency: int = 3,
-    progress_callback=None,
-) -> list[dict]:
-    """Explain business purpose for a batch of functions.
-
-    Args:
-        functions: [{name, signature, docstring, decorators, file_path,
-                     source_snippet?, callee_names?, caller_names?}, ...]
-        max_concurrency: Max parallel LLM calls (default 3 to respect rate limits)
-        progress_callback: Optional callback(current, total)
-
-    Returns:
-        [{function_name, summary_en, summary_zh, business_domain, role, error?}, ...]
-    """
-    if not is_available():
-        return [{"function_name": f["name"], "error": "LLM not configured"} for f in functions]
-
-    if max_concurrency < 1:
-        raise ValueError("max_concurrency must be at least 1")
-
-    def explain_one(func: dict) -> dict:
-        try:
-            desc = explain_business_purpose(
-                func_name=func["name"],
-                signature=func.get("signature"),
-                docstring=func.get("docstring"),
-                decorators=func.get("decorators"),
-                file_path=func.get("file_path", ""),
-                source_snippet=func.get("source_snippet"),
-                callee_names=func.get("callee_names"),
-                caller_names=func.get("caller_names"),
-            )
-            if desc:
-                return {
-                    "function_name": desc.function_name,
-                    "summary_en": desc.summary_en,
-                    "summary_zh": desc.summary_zh,
-                    "business_domain": desc.business_domain,
-                    "role": desc.role,
-                    "key_responsibilities": desc.key_responsibilities,
-                }
-            return {
-                "function_name": func["name"],
-                "error": "LLM response parsing failed",
-            }
-        except Exception as error:
-            return {"function_name": func["name"], "error": str(error)}
-
-    results: list[dict] = []
-    with ThreadPoolExecutor(max_workers=max_concurrency) as executor:
-        for i, result in enumerate(executor.map(explain_one, functions)):
-            results.append(result)
-            if progress_callback:
-                progress_callback(i + 1, len(functions))
-
-    return results

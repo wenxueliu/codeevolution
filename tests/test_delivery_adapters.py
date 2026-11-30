@@ -381,8 +381,6 @@ def test_interface_contract_export_returns_one_document_per_entry():
                 "caller_count": 0,
                 "internal_callers": [],
                 "calls": [{"name": "connect", "file": "pkg/client.py", "line": 9, "call_line": 20}],
-                "business_description": {"summary_zh": "客户端"},
-                "business_rules": [],
             }]
 
     app = create_app({"snapshot_query_service": Queries()})
@@ -400,7 +398,8 @@ def test_interface_contract_export_returns_one_document_per_entry():
     assert document["content"].startswith("# Client (class)")
     assert "## Public Surface" in document["content"]
     assert "declared export" in document["content"]
-    assert "客户端" in document["content"]
+    assert "## Business Description" not in document["content"]
+    assert "## Business Rules" not in document["content"]
 
 
 def test_rule_map_route_projects_interface_rules(monkeypatch):

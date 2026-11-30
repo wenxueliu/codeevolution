@@ -6,7 +6,7 @@
 | 状态 | Phase 1 已实现（API/CLI/UI），Phase 2–4 设计中 |
 | 日期 | 2026-11-28 |
 | 目标 | 从接口级业务规则自底向上聚合出分组规则、服务规则、跨服务规则，并保持完整证据链 |
-| 依赖能力 | #1 API 契约、#11 业务规则、#12 错误目录、#14 统一服务拓扑、#19 公开接口契约 |
+| 依赖能力 | #1 API 契约、#10 错误目录、#12 统一服务拓扑、#17 公开接口契约 |
 | 现有资产 | `api_contract`、API 解释快照（`aggregate_explanation.business_rules`）、`NodeRuleService`、`snapshot_rule_*`、`module_topology`、`TopologyArtifact` |
 
 ---
@@ -20,7 +20,6 @@
 - API 解释快照的 `aggregate_explanation.business_rules`：每个端点调用链聚合出的规则，
   带 `source_node` 与 `evidence_lines`；
 - `NodeRuleService` / `snapshot_rule_*`：调用链单个节点的业务规则（`rule_kind='node'`）；
-- `business_rules` 知识 section：按函数抽取的 `rule_type / condition / failure_mode`；
 - `module_topology` 与 `business_taxonomy`：模块/业务域划分；
 - `TopologyArtifact`：跨服务调用边、跨服务流程。
 
@@ -523,7 +522,6 @@ codeevolution rule-map --snapshot-id <id> --server http://127.0.0.1:8765
 | 公开接口契约 | 非 HTTP 接口身份、模块分组、调用树根 |
 | API 解释快照 | L1 原子规则的主要来源（`business_rules`） |
 | `NodeRuleService` | 调用链节点级规则，补充 L1 |
-| `business_rules` LLM section | 规则类型/条件/失败模式的补充来源 |
 | 模块拓扑/业务分类 | 语义分组与能力视图 |
 | 统一服务拓扑/流程追踪 | L4 跨服务规则的调用边与证据 |
 

@@ -21,7 +21,7 @@ CodeEvolution 是一个本地优先的代码仓功能演进分析与业务知识
 
 | 问题 | 具体表现 | CodeEvolution 的解决方式 |
 |---|---|---|
-| 代码与业务语言断裂 | 产品、测试和新成员难以从 API/函数名理解业务流程 | 识别证据可追溯的业务术语，并从 API、调用链和源码生成业务描述、规则、错误目录和状态机 |
+| 代码与业务语言断裂 | 产品、测试和新成员难以从 API/函数名理解业务流程 | 识别证据可追溯的业务术语，并从 API、调用链和源码生成业务规则、错误目录、状态机和 API 功能解释 |
 | 单仓视角不足 | 服务依赖、消息链路和共享资源分散在多个仓库 | 将多个 Repository Member 固定到同一个 Graph View，生成带证据的拓扑 |
 | 变更影响不可见 | 开发者不知道上游、下游和潜在受影响的入口 | 通过调用图、影响分析和流程追踪查询传播路径 |
 | 分析结果不可信或不可复现 | 实时读取现场代码导致结果随时间漂移 | 显式 Analysis Run，冻结源码和 CodeGraph，发布不可变 Snapshot |
@@ -155,7 +155,7 @@ flowchart LR
 | FR-05 | P0 | 从 API 入口查看调用链 | 用户可筛选 API、展开节点、查看调用位置和时序图；节点展开使用 Snapshot 内的 CodeGraph ID | 已实现：`/api/call-tree/children`、`CallChainTree.vue` |
 | FR-06 | P0 | 固定多个仓库的 Graph View | 能按成员当前 Snapshot 创建 View；View 显示成员、digest 和可用性；固定后可复查/导出 | 已实现 API：`/api/graph-views*`；Web 已支持创建/查看，固定操作入口仍需补齐：`Snapshots.vue`、`GraphView.vue` |
 | FR-07 | P0 | 生成拓扑并查询影响/流程 | 拓扑需显式创建 Artifact Job；完成后展示服务边、通信类型、证据、覆盖、候选和资源依赖；Impact/Flow 以同一 View 查询 | 已实现：`GraphArtifactService`、`/api/graph-views/{id}/impact|flow` |
-| FR-08 | P1 | 用 LLM 生成可审阅的语义解释 | 未配置 LLM 时结构知识仍可用；配置后能生成业务描述/规则/错误/状态或 API 功能解释；API 解释支持单条与批量任务（进度、失败重试、取消可见）、每端点解释状态与可编辑提示词模板；显示状态、覆盖率、失败原因和模型信息 | 已实现：`LLMSettings.vue`、Semantic 模块、`/api/api-explanations/*`（generate/batches/statuses/prompts/snapshots）、[批量解释设计](api-explanation-batch-design.md) |
+| FR-08 | P1 | 用 LLM 生成可审阅的语义解释 | 未配置 LLM 时结构知识仍可用；配置后能生成业务规则/错误/状态或 API 功能解释；API 解释支持单条与批量任务（进度、失败重试、取消可见）、每端点解释状态与可编辑提示词模板；显示状态、覆盖率、失败原因和模型信息 | 已实现：`LLMSettings.vue`、Semantic 模块、`/api/api-explanations/*`（generate/batches/statuses/prompts/snapshots）、[批量解释设计](api-explanation-batch-design.md) |
 | FR-09 | P0 | 提供安全的代码问答与审计 | 用户可询问符号、调用方、历史或统计；答案显示执行操作；每次成功/失败记录问题、操作、结果数和耗时 | 已实现：`SnapshotChatService`、`/api/chat`、`/api/audit-logs` |
 | FR-10 | P1 | 将用户旅程转为 UI 测试 | 可登记目标 origin，录制点击/输入/路由/网络请求；支持可见文本、URL、响应、fixture、上传和拖拽检查点；可回放并查看失败截图 | 已实现：`RepositoryAssistant.vue`、`UiRecordingService`、WebBridge 适配器 |
 | FR-11 | P0 | 明确现场代码与快照的关系 | 检查结果区分 unchanged、source_changed、unparsed、check_failed；现场变化不能静默替换 current Snapshot | 已实现：`/api/repository-members/check`、输入 digest 校验 |
@@ -271,7 +271,7 @@ flowchart LR
 |---|---|---|
 | 节点、边、文件、行号、digest、状态 | CodeGraph、冻结源码、运行时元数据 | 标注来源 Snapshot，可定位 |
 | 模块聚类、PageRank、热力图、规则匹配 | 图算法/确定性规则 | 标注算法或规则版本，提供置信/覆盖信息 |
-| 业务摘要、业务规则、错误目录、状态机 | LLM + Snapshot 上下文 | 标注模型、生成状态、覆盖率和失败；允许用户重试 |
+| 业务规则、错误目录、状态机 | LLM + Snapshot 上下文 | 标注模型、生成状态、覆盖率和失败；允许用户重试 |
 | 拓扑候选和歧义边 | 跨仓匹配规则 | 不提升为确定依赖，单独显示候选 |
 
 ## 11. 指标与成功标准

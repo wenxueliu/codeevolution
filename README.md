@@ -42,7 +42,7 @@ Windows 用户请参考 [Windows (PowerShell) 安装与启动](INSTALL.md#window
 
 ## 三大子系统
 
-### 1. Knowledge Extractor — 单仓知识提取（13 维）
+### 1. Knowledge Extractor — 单仓知识提取（11 维）
 
 纯图计算 + 规则匹配 + LLM 语义理解，不需要重新解析代码：
 
@@ -50,7 +50,7 @@ Windows 用户请参考 [Windows (PowerShell) 安装与启动](INSTALL.md#window
 |------|------|------|
 | Phase 1 | API 契约 / 模块拓扑 / 核心实体 / 分层违规 | CodeGraph SQLite + networkx |
 | Phase 2 | 配置消费 / 外部依赖 / 权限模型 / 热力图 | CodeGraph SQLite + 规则引擎 |
-| Phase 3 | 业务描述 / 业务规则 / 错误目录 / 状态机 | CodeGraph SQLite + litellm (LLM) |
+| Phase 3 | 错误目录 / 状态机 | CodeGraph SQLite + litellm (LLM) |
 
 **ADR 生成**：`adr commits` 分页展示**整个 git 历史**，每个提交都带生命周期状态
 （待生成 / 生成中 / 已生成 / 已导出 / 已跳过等），规则过滤与 AI 分诊共同判定候选，
@@ -77,7 +77,7 @@ Windows 用户请参考 [Windows (PowerShell) 安装与启动](INSTALL.md#window
 
 沿 git 历史逐 commit 分析，以"功能"为单位追踪代码演变过程。
 
-## 能力矩阵（18 维 × 5 角色）
+## 能力矩阵（17 维 × 5 角色）
 
 | # | 能力 | 产品 | 架构 | 开发 | 测试 | 运维 | 命令 |
 |---|------|:---:|:---:|:---:|:---:|:---:|------|
@@ -90,21 +90,20 @@ Windows 用户请参考 [Windows (PowerShell) 安装与启动](INSTALL.md#window
 | 7 | 外部依赖清单 | | x | | | x | `knowledge --snapshot-id <id> -s deps` |
 | 8 | 权限模型 | | x | | | x | `knowledge --snapshot-id <id> -s auth` |
 | 9 | 热力图 | | x | x | | | `knowledge --snapshot-id <id> -s heatmap` |
-| 10 | 业务描述 | x | | x | | | `knowledge --snapshot-id <id> -s business --llm` |
-| 11 | 业务规则 | x | | | x | | `knowledge --snapshot-id <id> -s rules --llm` |
-| 12 | 错误目录 | | | | x | x | `knowledge --snapshot-id <id> -s errors --llm` |
-| 13 | 状态机 | x | | | x | | `knowledge --snapshot-id <id> -s states --llm` |
-| 14 | 统一服务拓扑 | | x | x | | x | `topology` |
-| 15 | 跨仓变更影响 | | x | x | x | | `impact --view-id <id> --service <member-id>` |
-| 16 | 全通道流程追踪 | | x | x | x | x | `flow --view-id <id> --service <member-id> --entry-id <entry-id>` |
-| 17 | 跨服务实体对齐 | | x | x | | | Web/API Graph View |
-| 18 | 服务发现+健康检查 | | | | | x | `discover` / `check` |
+| 10 | 错误目录 | | | | x | x | `knowledge --snapshot-id <id> -s errors --llm` |
+| 11 | 状态机 | x | | | x | | `knowledge --snapshot-id <id> -s states --llm` |
+| 12 | 统一服务拓扑 | | x | x | | x | `topology` |
+| 13 | 跨仓变更影响 | | x | x | x | | `impact --view-id <id> --service <member-id>` |
+| 14 | 全通道流程追踪 | | x | x | x | x | `flow --view-id <id> --service <member-id> --entry-id <entry-id>` |
+| 15 | 跨服务实体对齐 | | x | x | | | Web/API Graph View |
+| 16 | 服务发现+健康检查 | | | | | x | `discover` / `check` |
+| 17 | 公开接口契约 (SDK/Library，非 HTTP 面) | x | x | x | x | | `knowledge --snapshot-id <id> -s interface` / `interface-contract` |
 
 ## CLI 命令总览
 
 ```bash
 # 单仓知识提取（针对已发布快照）
-codeevolution knowledge --snapshot-id <snapshot-id> [-s <section>] [--llm]
+codeevolution knowledge --snapshot-id <snapshot-id> [-s <section>]
 
 # 多仓微服务
 codeevolution register -n <name> -r <path> [-r <path> ...]  # 注册单仓或多仓逻辑服务

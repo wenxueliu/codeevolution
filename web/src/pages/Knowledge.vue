@@ -45,7 +45,7 @@
       <p>{{ t('当前阶段：{stage}', { stage: llmStageText(llmJob.progress?.stage) }) }} · {{ t('已完成 {completed}/{total} 个阶段', { completed: llmProgress.completed, total: llmProgress.total }) }}</p>
     </div>
     <div class="notice" v-if="snapshotId && !llmLoaded && !llmJobActive">
-      {{ t('业务描述、业务规则、错误目录和状态机需要 LLM，可通过页面顶部“LLM 设置”配置，仅在点击抽取时调用。') }}
+      {{ t('错误目录和状态机需要 LLM，可通过页面顶部“LLM 设置”配置，仅在点击抽取时调用。') }}
     </div>
     <div class="llm-error" v-if="snapshotId && llmJob?.status === 'failed'">
       {{ t('LLM 知识抽取失败') }}：{{ llmJob.error_message || t('未知错误') }}
@@ -1157,8 +1157,6 @@ const SECTIONS = [
   ['external_dependencies', '外部依赖', '阶段2', '外部服务、库与中间件分类'],
   ['authorization_model', '权限模型', '阶段2', '受保护端点、角色和权限'],
   ['heat_map', '代码热力图', '阶段2', '按调用关系识别热点和冷点函数'],
-  ['business_descriptions', '业务描述', '阶段3', '核心函数的业务语义摘要', true],
-  ['business_rules', '业务规则', '阶段3', '验证、转换、授权与工作流规则', true],
   ['error_catalog', '错误目录', '阶段3', '错误类型、触发条件与处理策略', true],
   ['state_machines', '状态机', '阶段3', '状态、转换和触发器', true],
 ].map(([key, label, phase, description, llm = false]) => ({ key, label, phase, description, llm }))
@@ -2920,7 +2918,7 @@ export default {
       }
     },
     llmStageText(stage) {
-      return this.t(({ starting: '准备中', queued: '排队中', business_descriptions: '业务描述', business_rules: '业务规则', error_catalog: '错误目录', state_machines: '状态机', completed: '已完成', failed: '失败' })[stage] || stage || '排队中')
+      return this.t(({ starting: '准备中', queued: '排队中', error_catalog: '错误目录', state_machines: '状态机', completed: '已完成', failed: '失败' })[stage] || stage || '排队中')
     },
     clearLlmPoll() {
       if (this.llmPollTimer) clearTimeout(this.llmPollTimer)

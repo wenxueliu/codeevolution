@@ -118,12 +118,6 @@ class KnowledgeExtractor:
     def extract_heat_map(self) -> list[dict]:
         return self._heatmap.extract()
 
-    def extract_business_descriptions(self, func_names=None, limit=20):
-        return self._semantic.business_descriptions(func_names, limit)
-
-    def extract_business_rules_llm(self, func_names=None, limit=15):
-        return self._semantic.business_rules(func_names, limit)
-
     def extract_error_catalog(self, func_names=None, limit=20):
         return self._semantic.error_catalog(func_names, limit)
 
@@ -210,12 +204,6 @@ class KnowledgeExtractor:
                 "page_count": len(pages := self.extract_frontend_pages()),
                 "pages": pages,
             },
-            "business_descriptions": self.extract_business_descriptions(limit=15)
-            if include_llm
-            else disabled,
-            "business_rules": self.extract_business_rules_llm(limit=10)
-            if include_llm
-            else disabled,
             "error_catalog": self.extract_error_catalog(limit=15) if include_llm else disabled,
             "state_machines": self.extract_state_machines() if include_llm else disabled,
         }

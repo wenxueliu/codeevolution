@@ -31,8 +31,6 @@ class KnowledgeService:
             "deps": self.extractor.extract_external_dependencies,
             "auth": self.extractor.extract_authorization_model,
             "heatmap": self.extractor.extract_heat_map,
-            "business": self.extractor.extract_business_descriptions,
-            "rules": self.extractor.extract_business_rules_llm,
             "errors": self.extractor.extract_error_catalog,
             "states": self.extractor.extract_state_machines,
         }
@@ -131,7 +129,7 @@ def merge_knowledge_reports(reports: list[tuple[str, dict]], include_llm: bool =
         hot_functions.extend(_tag(heat.get("hot_functions", []), repository))
         warm_functions.extend(_tag(heat.get("warm_functions", []), repository))
         if include_llm:
-            for key in ("business_descriptions", "business_rules", "error_catalog", "state_machines"):
+            for key in ("error_catalog", "state_machines"):
                 semantic[key].extend(_tag(report.get(key, []), repository))
 
     disabled = {"note": "Set --llm flag to enable LLM analysis"}
@@ -180,6 +178,6 @@ def merge_knowledge_reports(reports: list[tuple[str, dict]], include_llm: bool =
         | {"hot_functions": hot_functions, "warm_functions": warm_functions},
         **{
             key: semantic[key] if include_llm else disabled
-            for key in ("business_descriptions", "business_rules", "error_catalog", "state_machines")
+            for key in ("error_catalog", "state_machines")
         },
     }

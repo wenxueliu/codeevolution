@@ -6,8 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 LLM_KNOWLEDGE_STAGES = (
-    ("business_descriptions", "extract_business_descriptions", {"limit": 15}),
-    ("business_rules", "extract_business_rules_llm", {"limit": 10}),
     ("error_catalog", "extract_error_catalog", {"limit": 15}),
     ("state_machines", "extract_state_machines", {}),
 )

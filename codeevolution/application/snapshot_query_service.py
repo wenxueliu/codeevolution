@@ -67,6 +67,13 @@ class SnapshotQueryService:
             facts = handle.snapshot.facts
             if facts is None:
                 raise RuntimeError("snapshot facts are unavailable")
+            # Repository-wide business descriptions/rules were retired; old
+            # immutable snapshots may still carry their disabled placeholder.
+            facts = {
+                key: value
+                for key, value in facts.items()
+                if key not in {"business_descriptions", "business_rules"}
+            }
             # Older immutable snapshots predate ApiEndpoint.node_id.  Their
             # call_chain already records the entry CodeGraph id, so project it
             # at the read boundary without mutating the historical facts.
@@ -101,7 +108,7 @@ class SnapshotQueryService:
                 # and topology) sees the same endpoint set.
                 api_contract = self._complete_api_contract(handle, facts)
                 return {**facts, "api_contract": api_contract}
-            aliases = {"deps": "external_dependencies", "auth": "authorization_model", "layers": "layer_violations", "config": "config_consumption", "api": "api_contract", "adr": "adr", "interface": "interface_contract", "modules": "module_topology", "entities": "core_entities", "heatmap": "heat_map", "pages": "page_api_map"}
+            aliases = {"deps": "external_dependencies", "auth": "authorization_model", "layers": "layer_violations", "config": "config_consumption", "api": "api_contract", "adr": "adr", "interface": "interface_contract", "modules": "module_topology", "entities": "core_entities", "heatmap": "heat_map", "pages": "page_api_map", "errors": "error_catalog", "states": "state_machines"}
             key = aliases.get(section, section)
             if key not in facts:
                 raise KeyError(section)
@@ -386,8 +393,7 @@ class SnapshotQueryService:
 
         The section payload stays lean; the export adds each entry's direct
         downstream calls (the contract's "what does it hand off to" evidence)
-        and, when the snapshot already has LLM knowledge, the matching
-        business description and rules.
+        and the public methods a class exposes.
         """
         with self.open(snapshot_id) as handle:
             facts = handle.snapshot.facts
@@ -395,8 +401,6 @@ class SnapshotQueryService:
                 raise RuntimeError("snapshot facts are unavailable")
             facts = self._with_interface_contract(handle, facts)
             contract = facts["interface_contract"]
-            descriptions = _business_descriptions_by_name(facts.get("business_descriptions"))
-            rules = _business_rules_by_name(facts.get("business_rules"))
             entries = []
             for entry in contract.get("entries") or []:
                 node_id = entry.get("node_id") or ""
@@ -434,16 +438,11 @@ class SnapshotQueryService:
                         and (row.get("qualified_name") or "").startswith(prefix)
                         and not (row.get("name") or "").startswith("_")
                     ][:50]
-                names = {entry.get("name"), entry.get("qualified_name")}
                 entries.append(
                     {
                         **entry,
                         "calls": calls,
                         "members": members,
-                        "business_description": _first_match(descriptions, names),
-                        "business_rules": [
-                            item for name in names for item in rules.get(name, [])
-                        ],
                     }
                 )
             return entries
@@ -625,38 +624,3 @@ def _api_endpoint_key(endpoint: dict) -> str:
             str(endpoint.get("handler") or ""),
         )
     )
-
-
-def _business_descriptions_by_name(value) -> dict[str, dict]:
-    """Index optional LLM business descriptions by both simple and qualified name."""
-    if not isinstance(value, list):
-        return {}
-    index: dict[str, dict] = {}
-    for item in value:
-        if not isinstance(item, dict) or item.get("error"):
-            continue
-        for key in ("function_name", "qualified_name", "name"):
-            name = item.get(key)
-            if isinstance(name, str) and name:
-                index.setdefault(name, item)
-    return index
-
-
-def _business_rules_by_name(value) -> dict[str, list[dict]]:
-    if not isinstance(value, list):
-        return {}
-    index: dict[str, list[dict]] = {}
-    for item in value:
-        if not isinstance(item, dict) or item.get("error"):
-            continue
-        name = item.get("function") or item.get("function_name") or item.get("qualified_name")
-        if isinstance(name, str) and name:
-            index.setdefault(name, []).append(item)
-    return index
-
-
-def _first_match(index: dict[str, dict], names: set) -> dict | None:
-    for name in sorted(name for name in names if isinstance(name, str) and name):
-        if name in index:
-            return index[name]
-    return None

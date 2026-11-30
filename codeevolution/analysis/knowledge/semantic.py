@@ -14,8 +14,6 @@ class SemanticExtractor:
         if callable(self.graph) and self.source is None:
             return self.graph()
         return {
-            "business_descriptions": self.business_descriptions(),
-            "business_rules": self.business_rules(),
             "error_catalog": self.error_catalog(),
             "state_machines": self.state_machines(),
         }
@@ -42,60 +40,6 @@ class SemanticExtractor:
             for entity in self.core_entities(limit)
             if (function := self.graph.get_function_by_id(entity.node_id))
         ]
-
-    def business_descriptions(self, names=None, limit=20):
-        if not llm.is_available():
-            return [{"error": "LLM not configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY."}]
-        functions = self._functions(names, limit) if names else self._central_functions(limit)
-        batch = []
-        for function in functions:
-            batch.append(
-                {
-                    "name": function.name,
-                    "qualified_name": function.qualified_name,
-                    "signature": function.signature,
-                    "docstring": None,
-                    "decorators": function.decorators,
-                    "file_path": function.file_path,
-                    "source_snippet": self.snippet(function),
-                    "callee_names": [
-                        item.callee_name for item in self.graph.get_callees(function.node_id)[:10]
-                    ],
-                    "caller_names": [
-                        item.callee_name for item in self.graph.get_callers(function.node_id)[:5]
-                    ],
-                }
-            )
-        return llm.batch_explain_functions(batch) if batch else []
-
-    def business_rules(self, names=None, limit=15):
-        if not llm.is_available():
-            return [{"error": "LLM not configured."}]
-        def predicate(function):
-            return (
-                not function.name.startswith(("get_", "set_", "__"))
-                and self.classify_layer(function.file_path) in ("application", "domain", "")
-                and not function.is_test
-            )
-        functions = self._functions(names, limit * 2, predicate)
-        results = []
-        for function in functions[:limit]:
-            if not (source := self.snippet(function)):
-                continue
-            for rule in llm.extract_business_rules(
-                function.qualified_name, source, function.file_path
-            ):
-                results.append(
-                    {
-                        "function": rule.function_name,
-                        "rule_type": rule.rule_type,
-                        "description_en": rule.description_en,
-                        "description_zh": rule.description_zh,
-                        "condition": rule.condition,
-                        "failure_mode": rule.failure_mode,
-                    }
-                )
-        return results
 
     def error_catalog(self, names=None, limit=20):
         if not llm.is_available():

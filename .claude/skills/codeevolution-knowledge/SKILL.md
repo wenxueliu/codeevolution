@@ -1,6 +1,6 @@
 ---
 name: codeevolution-knowledge
-description: Extract business knowledge from code and analyze multi-service microservice topologies. Use when user asks about API design, module structure, core entities, architecture violations, external dependencies, authorization model, service dependencies, cross-service impact, end-to-end flow tracing, entity alignment, or wants LLM-powered business descriptions/rules/error catalogs/state machines. Examples: "What APIs does this project expose?", "Find core domain entities", "Show me the service dependency graph", "What's the impact of changing user-service?", "Trace the order flow end-to-end", "Which entities are shared across services?", "Generate business descriptions for this codebase"
+description: Extract business knowledge from code and analyze multi-service microservice topologies. Use when user asks about API design, module structure, core entities, architecture violations, external dependencies, authorization model, service dependencies, cross-service impact, end-to-end flow tracing, entity alignment, or wants LLM-powered error catalogs/state machines or per-endpoint business explanations. Examples: "What APIs does this project expose?", "Find core domain entities", "Show me the service dependency graph", "What's the impact of changing user-service?", "Trace the order flow end-to-end", "Which entities are shared across services?", "Generate API explanations for this codebase"
 ---
 
 # CodeEvolution Knowledge Extraction
@@ -38,8 +38,6 @@ python -m codeevolution.cli knowledge -r <repo_path> -s auth       # Authorizati
 python -m codeevolution.cli knowledge -r <repo_path> -s heatmap    # Heat map (hot/warm/cold)
 
 # Phase 3 — LLM-powered (requires OPENAI_API_KEY)
-python -m codeevolution.cli knowledge -r <repo_path> -s business --llm   # Business descriptions
-python -m codeevolution.cli knowledge -r <repo_path> -s rules --llm      # Business rules
 python -m codeevolution.cli knowledge -r <repo_path> -s errors --llm     # Error catalog
 python -m codeevolution.cli knowledge -r <repo_path> -s states --llm     # State machines
 
@@ -78,8 +76,8 @@ python -m codeevolution.cli entities [--llm]                        # Cross-serv
 | External services the code uses? | `knowledge -s deps` |
 | Permission model? | `knowledge -s auth` |
 | Hot/warm/cold function map? | `knowledge -s heatmap` |
-| What does this function do (business terms)? | `knowledge -s business --llm` |
-| Business validation rules? | `knowledge -s rules --llm` |
+| Business rules aggregated by resource? | `rule-map --snapshot-id <id>` |
+| Business description of one endpoint? | generated with the API explanation in the Web console |
 | Error handling patterns? | `knowledge -s errors --llm` |
 | State machines? | `knowledge -s states --llm` |
 | How are services connected? | `topology` |

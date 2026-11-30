@@ -898,8 +898,6 @@ def _interface_contract_document(entry: dict) -> dict:
         "internal_callers": entry.get("internal_callers") or [],
         "calls": entry.get("calls") or [],
         "feature_explanation": _interface_feature_explanation(entry),
-        "business_description": entry.get("business_description"),
-        "business_rules": entry.get("business_rules") or [],
     }
 
 
@@ -939,16 +937,6 @@ def _render_interface_contract_markdown(document: dict) -> str:
         f"- `{item.get('name')}` at `{item.get('file')}:{item.get('line')}`"
         for item in calls
     ) or "- none"
-    rules = document.get("business_rules") or []
-    rule_lines = "\n".join(
-        f"- {item.get('description_zh') or item.get('description_en') or item.get('condition') or item}"
-        for item in rules
-    ) or "_Not generated._"
-    description = document.get("business_description") or {}
-    business = (
-        description.get("summary_zh") or description.get("summary_en")
-        or "_Not generated._"
-    )
     docstring = document.get("docstring") or "_Not documented in source._"
     return (
         f"# {title}\n\n"
@@ -969,11 +957,7 @@ def _render_interface_contract_markdown(document: dict) -> str:
         "### Direct Calls\n\n"
         f"{call_lines}\n\n"
         "## Feature Explanation\n\n"
-        f"{document['feature_explanation']}\n\n"
-        "## Business Description\n\n"
-        f"{business}\n\n"
-        "## Business Rules\n\n"
-        f"{rule_lines}\n"
+        f"{document['feature_explanation']}\n"
     )
 
 
@@ -1685,8 +1669,6 @@ def main():
             "deps",
             "auth",
             "heatmap",
-            "business",
-            "rules",
             "errors",
             "states",
         ],

@@ -5,7 +5,7 @@
 | 文档版本 | 1.0 |
 | 状态 | 已实现（`interface_contract` v2） |
 | 日期 | 2026-11-27 |
-| 能力编号 | 能力矩阵 #19 |
+| 能力编号 | 能力矩阵 #17 |
 | 核心代码 | `codeevolution/analysis/knowledge/interface_contract.py`、`codeevolution/application/snapshot_query_service.py`、`codeevolution/cli.py`、`codeevolution/api.py`、`web/src/pages/Knowledge.vue` |
 | 数据来源 | 已发布 Snapshot 中冻结的 CodeGraph（`nodes` / `edges`） |
 | 对外入口 | `knowledge --snapshot-id <id> -s interface`、`interface-contract`、`GET /api/knowledge?section=interface`、`GET /api/interface-contract/export` |
@@ -51,7 +51,7 @@ SDK / Library 类仓库没有 HTTP 路由、MQ 通道或定时任务，`api_cont
 ### 2.1 目标
 
 1. 公开接口 = 外部调用方真正可以依赖的那一层，而不是「所有非下划线函数」。
-2. 为 SDK 业务逻辑提取提供正确入口：入口正确，调用树、业务描述、业务规则才有意义。
+2. 为 SDK 业务逻辑提取提供正确入口：入口正确，调用树与功能解释才有意义。
 3. 作为跨服务拓扑的可达性根：SDK 的出站调用必须能从真实公开入口走到。
 4. 作为对外兼容性基线：公开面减少或签名变化应被视为破坏性变更。
 5. 与 API 契约互斥：同一符号不在两份契约中重复出现。
@@ -61,7 +61,7 @@ SDK / Library 类仓库没有 HTTP 路由、MQ 通道或定时任务，`api_cont
 - 不替代 API 契约：HTTP 端点仍由 `api_contract` 负责。
 - 不做跨仓/跨版本的 API diff（后续演进）。
 - 不解析 `pyproject.toml` / `package.json` 的发布配置；只使用代码图与包入口约定。
-- 不为每个入口调用 LLM 生成解释；业务描述/规则复用快照中已有的 LLM 知识。
+- 不为每个入口调用 LLM 生成解释；公开接口暂不生成业务描述与规则（见 §12.4）。
 
 ---
 
@@ -137,8 +137,6 @@ candidates = 所有 function/method 节点
 | 调用证据 | 处理函数调用链 | 直接下游调用（callee） |
 | 对外性证据 | 路由/装饰器注册 | 显式导出，或无内部调用方 |
 | 功能解释 | LLM 节点解释 | `feature_explanation`（来源 + 声明 + 调用统计） |
-| 业务描述 | 聚合解释中的业务描述 | 快照中同名 `business_descriptions`（可选） |
-| 业务规则 | 聚合解释中的 `business_rules` | 快照中同名 `business_rules`（可选） |
 | 导出命令 | `codeevolution api-contract` | `codeevolution interface-contract` |
 
 两者**互斥**：HTTP 路由处理函数、HTTP 装饰器处理函数、`http.server` 的
@@ -317,8 +315,6 @@ GET /api/interface-contract/export?repository_snapshot_id=<id>&format=markdown
 ### Direct Calls        # 直接下游调用，最多 20 个
 
 ## Feature Explanation  # 来源 + 声明 + 调用统计
-## Business Description # 快照同名 business_descriptions，缺失则 Not generated.
-## Business Rules       # 快照同名 business_rules，缺失则 Not generated.
 ```
 
 ### 6.6 跨仓拓扑可达根
@@ -332,13 +328,6 @@ if not inbound:  # 没有 HTTP 入口的 SDK
         for root in roots:
             inbound.append({"method": "SDK", "node_id": root.node_id, ...})
 ```
-
-### 6.7 业务描述与规则
-
-- 快照 facts 已有 `business_descriptions` / `business_rules` 时，按
-  `qualified_name` → `name` 顺序匹配并写入导出文档；
-- 没有 LLM 知识时显示 `Not generated.`，不伪造内容；
-- 业务知识仍由既有 `-s business --llm` / `-s rules --llm` 流程生成，本能力只负责关联。
 
 ---
 
@@ -414,7 +403,6 @@ if not inbound:  # 没有 HTTP 入口的 SDK
 4. **HTTP 检测覆盖**：装饰器、路由表、`http.server` 分发可识别；通过
    `app.add_api_route(...)` 动态注册且无装饰器的处理函数可能漏检。
 5. **常量 signature 截断**：CodeGraph 的变量 `signature` 可能被截断，导出只读图谱，不读源码。
-6. **业务描述/规则为空**：快照未生成 LLM 知识时导出显示 `Not generated.`，属于预期行为。
 
 ---
 
@@ -433,14 +421,14 @@ if not inbound:  # 没有 HTTP 入口的 SDK
 
 `tests/test_delivery_adapters.py`：
 
-- `GET /api/interface-contract/export` 每个入口一份文档，含 Public Surface 与业务描述。
+- `GET /api/interface-contract/export` 每个入口一份文档，含 Public Surface 与接口契约。
 
 `tests/test_public_contracts.py`：
 
 - CLI 帮助包含 `interface-contract`；
 - OpenAPI 路径快照包含新路由。
 
-全量结果：`388 passed, 1 skipped`。
+全量结果：`394 passed, 1 skipped`。
 
 ### 11.2 真实仓库回归
 
@@ -470,7 +458,7 @@ curl -s "http://127.0.0.1:8765/api/interface-contract/export?repository_snapshot
 2. **TS/JS 声明面**：解析 `package.json` `exports` 与 `index.ts` 的 `export` 语句，
    减少对 `is_exported` 的依赖。
 3. **契约 diff**：对比两个快照的公开面，输出新增/删除/签名变化，作为兼容性门禁。
-4. **按入口生成业务描述/规则**：把 LLM 解释键从 HTTP 端点扩展到公开接口节点。
+4. **按入口生成解释**：把 LLM 解释键从 HTTP 端点扩展到公开接口节点，恢复按入口、带证据的业务描述与规则。
 5. **严格模式开关**：允许把 declared 但被内部调用的符号也剔除，用于「纯净对外面」审计。
 
 ---
