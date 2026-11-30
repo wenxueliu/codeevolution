@@ -136,7 +136,9 @@ candidates = 所有 function/method 节点
 | 契约内容 | headers / body / path / query / response schema | 签名、参数、返回、docstring、类公开方法 |
 | 调用证据 | 处理函数调用链 | 直接下游调用（callee） |
 | 对外性证据 | 路由/装饰器注册 | 显式导出，或无内部调用方 |
-| 功能解释 | LLM 节点解释 | `feature_explanation`（来源 + 声明 + 调用统计） |
+| 功能解释 | LLM 节点解释 | 确定性 `feature_explanation` + 按需 LLM 解释 |
+| 业务描述 | 聚合解释中的 business description | `business_description`（LLM 生成或 docstring） |
+| 业务规则 | 聚合解释中的 business_rules | `business_rules`（LLM 生成或节点规则） |
 | 导出命令 | `codeevolution api-contract` | `codeevolution interface-contract` |
 
 两者**互斥**：HTTP 路由处理函数、HTTP 装饰器处理函数、`http.server` 的
@@ -282,6 +284,8 @@ codeevolution interface-contract --snapshot-id <id> --server http://127.0.0.1:87
 ```http
 GET /api/knowledge?snapshot_id=<id>&section=interface&complete=true
 GET /api/interface-contract/export?repository_snapshot_id=<id>&format=markdown
+GET /api/interface-contract/entry?repository_snapshot_id=<id>&qualified_name=<name>
+POST /api/interface-contract/entry/explain
 ```
 
 导出返回 `{repository_snapshot_id, format, entry_count, documents: [{filename, content}]}`，
@@ -297,7 +301,20 @@ GET /api/interface-contract/export?repository_snapshot_id=<id>&format=markdown
 - 操作：导出公开接口契约（下载 JSON，内容为逐条文档）；
 - 中英文词条齐全，空状态说明「不含 HTTP 端点」。
 
-### 6.5 导出文档结构
+### 6.5 公开接口解释（与 API 契约对齐）
+
+公开接口与 API 契约的差别只有「HTTP REST vs 无依赖公共接口」；解释能力保持一致：
+
+- **功能解释**：确定性摘要 + 可选的 LLM 解释；
+- **业务描述**：`business_description`，来自 LLM 生成、节点规则或 docstring；
+- **业务规则**：`business_rules`，带类型、条件、失败模式、源码行；
+- **生成入口**：`POST /api/interface-contract/entry/explain`，对单个入口按需调用模型，
+  结果持久化为 `snapshot_rule_*` 的 node rule，导出/规则地图复用，不重复调用；
+- **导出**：`interface-contract` 文档包含 `## Feature Explanation`、
+  `## Business Description`、`## Business Rules` 三节；
+- **Web**：公开接口表格行可展开，展示三节内容与「生成解释 / 重新生成」按钮。
+
+### 6.6 导出文档结构
 
 每个入口一份文档，字段与章节：
 

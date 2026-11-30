@@ -250,3 +250,103 @@ JSON:"""
 
     response = _call_llm(prompt, max_tokens=500, temperature=0.2)
     return _parse_json(response)
+
+
+# ── Public interface explanation ──────────────────────────────────────
+
+
+def public_interface_prompt(
+    *,
+    qualified_name: str,
+    kind: str,
+    module: str,
+    signature: str,
+    docstring: str,
+    source: str,
+    members: list[str] | None = None,
+) -> str:
+    """Prompt shared by the interface-explanation service and direct callers."""
+    member_text = "\n".join(f"- {item}" for item in (members or [])[:30]) or "- none"
+    return f"""You document the public contract of an SDK/library for product managers and developers.
+
+Public interface:
+- Name: {qualified_name}
+- Kind: {kind}
+- Module: {module}
+- Signature: {signature or "(not available)"}
+- Docstring: {docstring or "(none)"}
+
+Public methods:
+{member_text}
+
+Source (absolute line numbers are shown before each line):
+```
+{source[:8000]}
+```
+
+Return JSON only:
+{{
+  "feature_explanation": "What this public entry does, in 1-3 sentences.",
+  "business_description": "Which business capability it serves and when a caller uses it.",
+  "business_rules": [
+    {{
+      "rule": "A constraint, validation, authorization, workflow, calculation or consistency rule enforced by this code.",
+      "rule_type": "validation|authorization|workflow|calculation|consistency|contract",
+      "condition": "The guard/condition, or empty.",
+      "failure_mode": "What happens when violated, or empty.",
+      "evidence_lines": [12]
+    }}
+  ]
+}}
+
+Rules:
+1. Only state facts supported by the source; do not invent behavior.
+2. evidence_lines must be absolute source line numbers shown in the snippet.
+3. Skip null checks, type checks and framework boilerplate.
+4. If there are no business rules, return an empty list.
+5. Output valid JSON, no Markdown.
+
+JSON:"""
+
+
+def complete_json(prompt: str, max_tokens: int = 1400) -> dict | None:
+    """Call the configured model and parse a JSON object response."""
+    response = _call_llm(prompt, max_tokens=max_tokens, temperature=0.1)
+    data = _parse_json(response)
+    return data if isinstance(data, dict) else None
+
+
+def explain_public_interface(
+    *,
+    qualified_name: str,
+    kind: str,
+    module: str,
+    signature: str,
+    docstring: str,
+    source: str,
+    members: list[str] | None = None,
+) -> dict | None:
+    """Explain one public interface entry (feature, description, rules)."""
+    if not _get_llm_config():
+        return None
+    data = complete_json(
+        public_interface_prompt(
+            qualified_name=qualified_name,
+            kind=kind,
+            module=module,
+            signature=signature,
+            docstring=docstring,
+            source=source,
+            members=members,
+        )
+    )
+    if data is None:
+        return None
+    rules = data.get("business_rules")
+    if not isinstance(rules, list):
+        rules = []
+    return {
+        "feature_explanation": str(data.get("feature_explanation") or "").strip(),
+        "business_description": str(data.get("business_description") or "").strip(),
+        "business_rules": [item for item in rules if isinstance(item, dict)],
+    }

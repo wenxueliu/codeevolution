@@ -161,6 +161,8 @@ def test_openapi_path_snapshot():
         "/api/graph-views/{view_id}/flow",
         "/api/graph-views/{view_id}/impact",
         "/api/graph-views/{view_id}/pin",
+        "/api/interface-contract/entry",
+        "/api/interface-contract/entry/explain",
         "/api/interface-contract/export",
         "/api/knowledge",
         "/api/llm-config",

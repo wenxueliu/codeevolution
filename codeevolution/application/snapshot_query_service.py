@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from codeevolution.analysis.knowledge.api_contract import ApiContractExtractor
 from codeevolution.analysis.knowledge.node_rule import SnapshotNodeRuleService
 from codeevolution.infrastructure.snapshot_bundle_resolver import (
@@ -380,6 +382,21 @@ class SnapshotQueryService:
                 raise RuntimeError("snapshot facts are unavailable")
             return self._complete_api_contract(handle, facts)
 
+    def node_rules(self, snapshot_id: str) -> list[dict]:
+        """Current per-node business rules generated for one snapshot.
+
+        Phase 2 of the rule map reads these as an interface-rule source; a
+        snapshot without any generated node rules simply yields an empty list.
+        """
+        store = getattr(self.resolver, "store", None)
+        getter = getattr(store, "list_current_rules", None)
+        if not callable(getter):
+            return []
+        try:
+            return getter(rule_kind="node", snapshot_id=snapshot_id)
+        except (KeyError, OSError, RuntimeError, ValueError):
+            return []
+
     def interface_contract(self, snapshot_id: str) -> dict:
         """Return the classified public surface for an SDK/library snapshot."""
         with self.open(snapshot_id) as handle:
@@ -388,12 +405,14 @@ class SnapshotQueryService:
                 raise RuntimeError("snapshot facts are unavailable")
             return self._with_interface_contract(handle, facts)["interface_contract"]
 
-    def interface_contract_export(self, snapshot_id: str) -> list[dict]:
+    def interface_contract_export(self, snapshot_id: str, explanation_store=None) -> list[dict]:
         """Per-entry contract facts for the Markdown/JSON exporter.
 
         The section payload stays lean; the export adds each entry's direct
-        downstream calls (the contract's "what does it hand off to" evidence)
-        and the public methods a class exposes.
+        downstream calls (the contract's "what does it hand off to" evidence),
+        the public methods a class exposes, and the interface-level feature
+        explanation / business description / business rules already available
+        from call-chain node explanations and generated node rules.
         """
         with self.open(snapshot_id) as handle:
             facts = handle.snapshot.facts
@@ -401,6 +420,8 @@ class SnapshotQueryService:
                 raise RuntimeError("snapshot facts are unavailable")
             facts = self._with_interface_contract(handle, facts)
             contract = facts["interface_contract"]
+            node_rules = _node_rule_index(self.node_rules(snapshot_id))
+            explanation_nodes = _interface_explanation_index(explanation_store, snapshot_id)
             entries = []
             for entry in contract.get("entries") or []:
                 node_id = entry.get("node_id") or ""
@@ -443,6 +464,7 @@ class SnapshotQueryService:
                         **entry,
                         "calls": calls,
                         "members": members,
+                        **_interface_entry_details(handle, entry, node_rules, explanation_nodes),
                     }
                 )
             return entries
@@ -624,3 +646,171 @@ def _api_endpoint_key(endpoint: dict) -> str:
             str(endpoint.get("handler") or ""),
         )
     )
+
+
+def _json_dict(value) -> dict:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _node_rule_index(rows) -> dict[str, dict]:
+    """Node-rule results keyed by the node id embedded in ``subject_key``."""
+    index: dict[str, dict] = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        node_id = str(row.get("subject_key") or "").rsplit("::", 1)[-1]
+        result = _json_dict(row.get("result"))
+        if not node_id or not result:
+            continue
+        index[node_id] = {
+            "rules": result.get("business_rules") or [],
+            "description": result.get("business_purpose_zh")
+            or result.get("business_purpose_en")
+            or "",
+        }
+    return index
+
+
+def _interface_explanation_index(store, snapshot_id: str) -> dict[str, dict]:
+    """Local explanation nodes keyed by graph node id for one snapshot."""
+    if store is None:
+        return {}
+    index: dict[str, dict] = {}
+    try:
+        snapshots = store.list_snapshots_for_repository_snapshot(snapshot_id)
+    except (AttributeError, OSError, ValueError):
+        return {}
+    for snapshot in snapshots:
+        try:
+            nodes = store.list_nodes(snapshot.id)
+        except (AttributeError, OSError, ValueError):
+            continue
+        for node in nodes:
+            node_id = node.node_key.rsplit("::", 1)[-1]
+            if node_id in index:
+                continue
+            local = _json_dict(node.local_explanation)
+            if local:
+                index[node_id] = local
+    return index
+
+
+def _entry_node_ids(handle, entry: dict) -> list[tuple[str, str]]:
+    """Graph nodes that carry an interface entry's business behaviour."""
+    nodes: list[tuple[str, str]] = []
+    qualified = entry.get("qualified_name") or ""
+    file_path = entry.get("file_path") or ""
+    if entry.get("kind") == "class" and qualified and file_path:
+        try:
+            symbols = handle.graph.symbols_in_file(file_path)
+        except Exception:
+            symbols = []
+        prefix = qualified + "::"
+        nodes.extend(
+            (row.get("id") or "", row.get("name") or "")
+            for row in symbols
+            if row.get("kind") == "method"
+            and (row.get("qualified_name") or "").startswith(prefix)
+            and not (row.get("name") or "").startswith("_")
+        )
+    if entry.get("node_id"):
+        nodes.append((entry["node_id"], entry.get("name") or ""))
+    deduped: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for node_id, name in nodes:
+        if node_id and node_id not in seen:
+            seen.add(node_id)
+            deduped.append((node_id, name))
+    return deduped
+
+
+def _interface_entry_details(
+    handle, entry: dict, node_rules: dict[str, dict], explanation_nodes: dict[str, dict]
+) -> dict:
+    """Feature explanation, business description and rules for one entry.
+
+    Sources are the same frozen artifacts the API contract uses: generated
+    per-node rules and call-chain local explanations.  No model is called at
+    read time; a missing source yields an explicit ``missing`` status instead
+    of fabricated text.
+    """
+    rules: list[dict] = []
+    descriptions: list[str] = []
+    explained_sources = 0
+    for node_id, member_name in _entry_node_ids(handle, entry):
+        node_rule = node_rules.get(node_id) or {}
+        explanation = explanation_nodes.get(node_id) or {}
+        node_rules_list = node_rule.get("rules") or explanation.get("business_rules") or []
+        if node_rules_list:
+            explained_sources += 1
+        description = node_rule.get("description") or explanation.get("summary") or ""
+        if description:
+            descriptions.append(str(description))
+        for rule in node_rules_list:
+            if isinstance(rule, str):
+                text, rule_type, condition, failure = rule.strip(), "business", "", ""
+                lines: list[int] = []
+                source_node = ""
+            elif isinstance(rule, dict):
+                text = str(
+                    rule.get("rule") or rule.get("text") or rule.get("description") or ""
+                ).strip()
+                rule_type = str(rule.get("rule_type") or "business")
+                condition = str(rule.get("condition") or "")
+                failure = str(rule.get("failure_mode") or "")
+                raw_lines = rule.get("evidence_lines") or []
+                lines = [int(line) for line in raw_lines if isinstance(line, (int, float))]
+                source_node = str(rule.get("source_node") or "")
+            else:
+                continue
+            if not text:
+                continue
+            rules.append(
+                {
+                    "text": text,
+                    "rule_type": rule_type,
+                    "condition": condition,
+                    "failure_mode": failure,
+                    "evidence": {
+                        "file": entry.get("file_path") or "",
+                        "line": entry.get("line") or 0,
+                        "method": member_name,
+                        "node_id": node_id,
+                        "source_node": source_node,
+                        "lines": lines,
+                    },
+                }
+            )
+
+    deduped_rules: list[dict] = []
+    seen_text: set[str] = set()
+    for rule in rules:
+        key = rule["text"].strip().lower()
+        if not key or key in seen_text:
+            continue
+        seen_text.add(key)
+        deduped_rules.append(rule)
+
+    description = descriptions[0] if descriptions else (entry.get("docstring") or "")
+    surface = "declared export" if entry.get("public_surface") == "declared" else "inferred root"
+    feature = (
+        f"{entry.get('name') or ''} is a public {entry.get('kind') or 'symbol'} in "
+        f"{entry.get('module') or 'its module'} ({surface}). "
+        f"{len(deduped_rules)} business rule(s) and {len(descriptions)} description source(s) "
+        f"are available from {explained_sources} call-chain explanation node(s)."
+    )
+    status = "explained" if deduped_rules or descriptions else "missing"
+    return {
+        "feature_explanation": feature,
+        "business_description": description,
+        "business_rules": deduped_rules,
+        "explanation_status": status,
+    }

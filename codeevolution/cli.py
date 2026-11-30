@@ -1109,7 +1109,11 @@ def _interface_contract_document(entry: dict) -> dict:
         "caller_count": entry.get("caller_count") or 0,
         "internal_callers": entry.get("internal_callers") or [],
         "calls": entry.get("calls") or [],
-        "feature_explanation": _interface_feature_explanation(entry),
+        "feature_explanation": entry.get("feature_explanation")
+        or _interface_feature_explanation(entry),
+        "business_description": entry.get("business_description") or "",
+        "business_rules": entry.get("business_rules") or [],
+        "explanation_status": entry.get("explanation_status") or "missing",
     }
 
 
@@ -1169,8 +1173,27 @@ def _render_interface_contract_markdown(document: dict) -> str:
         "### Direct Calls\n\n"
         f"{call_lines}\n\n"
         "## Feature Explanation\n\n"
-        f"{document['feature_explanation']}\n"
+        f"{document['feature_explanation']}\n\n"
+        "## Business Description\n\n"
+        f"{document.get('business_description') or '_Not generated._'}\n\n"
+        "## Business Rules\n\n"
+        f"{_interface_business_rule_lines(document.get('business_rules') or [])}\n"
     )
+
+
+def _interface_business_rule_lines(rules: list[dict]) -> str:
+    if not rules:
+        return "_Not generated._"
+    lines = []
+    for rule in rules:
+        evidence = rule.get("evidence") or {}
+        suffix = ""
+        if evidence.get("lines"):
+            suffix = f" (source lines {', '.join(str(line) for line in evidence['lines'])})"
+        elif evidence.get("line"):
+            suffix = f" ({evidence.get('file', '')}:{evidence.get('line')})"
+        lines.append(f"- [{rule.get('rule_type') or 'business'}] {rule.get('text', '')}{suffix}")
+    return "\n".join(lines)
 
 
 def _interface_filename(document: dict, index: int, extension: str) -> str:
@@ -1194,8 +1217,22 @@ def cmd_interface_contract(args):
             )
             documents = result.get("documents") or []
         else:
+            from .infrastructure.explanation_snapshot_store import ExplanationSnapshotStore
+
             runtime = SnapshotRuntime(analysis_data_dir())
-            entries = runtime.snapshot_queries.interface_contract_export(args.snapshot_id)
+            explanation_path = analysis_data_dir() / "api-explanations.db"
+            explanation_store = (
+                ExplanationSnapshotStore(explanation_path)
+                if explanation_path.exists()
+                else None
+            )
+            try:
+                entries = runtime.snapshot_queries.interface_contract_export(
+                    args.snapshot_id, explanation_store
+                )
+            finally:
+                if explanation_store is not None:
+                    explanation_store.close()
             documents = [
                 _interface_contract_document(entry)
                 for entry in entries

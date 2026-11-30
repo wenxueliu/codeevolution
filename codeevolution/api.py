@@ -162,6 +162,11 @@ class KnowledgeExtractionRequest(BaseModel):
     snapshot_id: str = Field(min_length=1, max_length=200)
 
 
+class InterfaceExplanationRequest(BaseModel):
+    repository_snapshot_id: str = Field(min_length=1, max_length=200)
+    qualified_name: str = Field(min_length=1, max_length=500)
+
+
 class AdrSourceRequest(BaseModel):
     kind: str = Field(default="commit", pattern="^(commit|file|text)$")
     ref: str = Field(default="", max_length=200)
@@ -3134,7 +3139,9 @@ def export_interface_contract(
     """Export one contract document per public interface entry (SDK surface)."""
     queries = get_snapshot_query_service()
     try:
-        entries = queries.interface_contract_export(repository_snapshot_id)
+        entries = queries.interface_contract_export(
+            repository_snapshot_id, get_explanation_snapshot_store()
+        )
     except KeyError as error:
         raise HTTPException(404, "repository snapshot not found") from error
     except RuntimeError as error:
@@ -3168,6 +3175,58 @@ def export_interface_contract(
         "format": format,
         "entry_count": len(documents),
         "documents": documents,
+    }
+
+
+@app.get("/api/interface-contract/entry")
+def get_interface_contract_entry(
+    repository_snapshot_id: str = Query(..., min_length=1),
+    qualified_name: str = Query(..., min_length=1),
+):
+    """One public-interface entry with feature explanation, description and rules."""
+    queries = get_snapshot_query_service()
+    try:
+        entries = queries.interface_contract_export(
+            repository_snapshot_id, get_explanation_snapshot_store()
+        )
+    except KeyError as error:
+        raise HTTPException(404, "repository snapshot not found") from error
+    except RuntimeError as error:
+        raise HTTPException(424, str(error)) from error
+    entry = next(
+        (
+            item for item in entries
+            if qualified_name in {item.get("qualified_name"), item.get("name")}
+        ),
+        None,
+    )
+    if entry is None:
+        raise HTTPException(404, "public interface entry not found")
+    return {"entry": entry}
+
+
+@app.post("/api/interface-contract/entry/explain")
+def explain_interface_entry(request: InterfaceExplanationRequest):
+    """Generate feature explanation, description and rules for one public entry."""
+    from .application.interface_explanation_service import (
+        InterfaceExplanationError,
+        InterfaceExplanationService,
+    )
+
+    service = InterfaceExplanationService(
+        get_snapshot_query_service(), get_snapshot_runtime().store
+    )
+    try:
+        details = service.explain(
+            request.repository_snapshot_id, request.qualified_name
+        )
+    except InterfaceExplanationError as error:
+        raise HTTPException(error.status, str(error)) from error
+    return {
+        "entry": {
+            "qualified_name": request.qualified_name,
+            **details,
+        }
     }
 
 

@@ -364,7 +364,7 @@ def test_cli_without_command_keeps_exit_contract(monkeypatch, capsys):
 
 def test_interface_contract_export_returns_one_document_per_entry():
     class Queries:
-        def interface_contract_export(self, snapshot_id):
+        def interface_contract_export(self, snapshot_id, explanation_store=None):
             assert snapshot_id == "repo-snapshot"
             return [{
                 "name": "Client",
@@ -398,8 +398,8 @@ def test_interface_contract_export_returns_one_document_per_entry():
     assert document["content"].startswith("# Client (class)")
     assert "## Public Surface" in document["content"]
     assert "declared export" in document["content"]
-    assert "## Business Description" not in document["content"]
-    assert "## Business Rules" not in document["content"]
+    assert "## Business Description" in document["content"]
+    assert "## Business Rules" in document["content"]
 
 
 def test_rule_map_route_projects_interface_rules(monkeypatch):
@@ -428,3 +428,53 @@ def test_rule_map_route_projects_interface_rules(monkeypatch):
     assert payload["summary"]["rule_count"] == 1
     assert payload["groups"][0]["group_key"] == "order"
     assert payload["groups"][0]["rules"][0]["text"] == "订单金额必须大于 0"
+
+
+def test_interface_contract_entry_exposes_explanation_description_and_rules(monkeypatch):
+    class Queries:
+        def interface_contract_export(self, snapshot_id, explanation_store=None):
+            assert snapshot_id == "snap-1"
+            return [{
+                "name": "Client", "qualified_name": "Client", "kind": "class",
+                "feature_explanation": "Client is a public class.",
+                "business_description": "客户端门面",
+                "business_rules": [{"text": "调用前必须配置地址", "rule_type": "validation",
+                                    "evidence": {"lines": [9]}}],
+                "explanation_status": "explained",
+            }]
+
+    monkeypatch.setattr(api, "get_snapshot_query_service", lambda: Queries())
+    monkeypatch.setattr(api, "get_explanation_snapshot_store", lambda: object())
+
+    payload = api.get_interface_contract_entry("snap-1", "Client")
+
+    assert payload["entry"]["business_description"] == "客户端门面"
+    assert payload["entry"]["business_rules"][0]["text"] == "调用前必须配置地址"
+    assert payload["entry"]["feature_explanation"] == "Client is a public class."
+
+
+def test_explain_interface_entry_route_returns_generated_sections(monkeypatch):
+    from codeevolution.application import interface_explanation_service as service_module
+
+    monkeypatch.setattr(
+        service_module.InterfaceExplanationService,
+        "explain",
+        lambda self, snapshot_id, qualified_name: {
+            "feature_explanation": "Client is a public class.",
+            "business_description": "客户端门面",
+            "business_rules": [{"text": "调用前必须配置地址", "rule_type": "validation"}],
+            "explanation_status": "explained",
+        },
+    )
+    monkeypatch.setattr(api, "get_snapshot_query_service", lambda: object())
+    monkeypatch.setattr(api, "get_snapshot_runtime", lambda: SimpleNamespace(store=object()))
+
+    payload = api.explain_interface_entry(
+        api.InterfaceExplanationRequest(
+            repository_snapshot_id="snap-1", qualified_name="Client"
+        )
+    )
+
+    assert payload["entry"]["qualified_name"] == "Client"
+    assert payload["entry"]["business_description"] == "客户端门面"
+    assert payload["entry"]["business_rules"][0]["text"] == "调用前必须配置地址"

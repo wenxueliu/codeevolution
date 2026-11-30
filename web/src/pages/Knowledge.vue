@@ -987,17 +987,50 @@
               <div class="metric">{{ activeData.file_count ?? 0 }} <small>{{ t('个文件') }}</small></div>
             </div>
             <div class="table-wrap"><table><thead><tr><th>{{ t('名称') }}</th><th>{{ t('类型') }}</th><th>{{ t('签名') }}</th><th>{{ t('来源') }}</th><th>{{ t('内部调用方') }}</th><th>{{ t('文件') }}</th></tr></thead><tbody>
-              <tr v-for="row in activeData.entries" :key="row.qualified_name || `${row.name}@${row.file_path}`">
-                <td><b>{{ row.name }}</b><br><small v-if="row.module" class="muted">{{ row.module }}</small></td>
-                <td>{{ row.kind }}<small v-if="row.member_count != null" class="muted"> · {{ t('{count} 个方法', { count: row.member_count }) }}</small></td>
-                <td><code>{{ row.signature || row.qualified_name }}</code></td>
-                <td>
-                  <span class="surface-badge" :class="row.public_surface">{{ row.public_surface === 'declared' ? t('显式导出') : t('推断根') }}</span>
-                  <br><small v-if="row.declared_by" class="muted">{{ row.declared_by }}</small>
-                </td>
-                <td>{{ row.caller_count || 0 }}</td>
-                <td><code>{{ row.file_path }}:{{ row.line }}</code></td>
-              </tr>
+              <template v-for="row in activeData.entries" :key="row.qualified_name || `${row.name}@${row.file_path}`">
+                <tr class="clickable" :class="{ expanded: expandedInterfaceKeys.has(row.qualified_name || row.name) }" tabindex="0" @click="toggleInterfaceEntry(row)" @keydown.enter="toggleInterfaceEntry(row)">
+                  <td><b>{{ row.name }}</b><br><small v-if="row.module" class="muted">{{ row.module }}</small></td>
+                  <td>{{ row.kind }}<small v-if="row.member_count != null" class="muted"> · {{ t('{count} 个方法', { count: row.member_count }) }}</small></td>
+                  <td><code>{{ row.signature || row.qualified_name }}</code></td>
+                  <td>
+                    <span class="surface-badge" :class="row.public_surface">{{ row.public_surface === 'declared' ? t('显式导出') : t('推断根') }}</span>
+                    <br><small v-if="row.declared_by" class="muted">{{ row.declared_by }}</small>
+                  </td>
+                  <td>{{ row.caller_count || 0 }}</td>
+                  <td><code>{{ row.file_path }}:{{ row.line }}</code></td>
+                </tr>
+                <tr v-if="expandedInterfaceKeys.has(row.qualified_name || row.name)" class="expand-detail">
+                  <td colspan="6">
+                    <div class="interface-detail">
+                      <p v-if="interfaceDetailLoading[row.qualified_name || row.name]">{{ t('正在加载公开接口解释') }}</p>
+                      <p v-else-if="interfaceDetailErrors[row.qualified_name || row.name]" class="muted">{{ interfaceDetailErrors[row.qualified_name || row.name] }}</p>
+                      <template v-else-if="interfaceDetails[row.qualified_name || row.name]">
+                        <div class="interface-detail-head">
+                          <span class="explanation-status" :class="'explanation-' + (interfaceDetails[row.qualified_name || row.name].explanation_status === 'explained' ? 'explained' : 'pending')">
+                            {{ interfaceDetails[row.qualified_name || row.name].explanation_status === 'explained' ? t('已生成') : t('未生成') }}
+                          </span>
+                          <button class="secondary sm" type="button" :disabled="interfaceExplaining[row.qualified_name || row.name]" @click.stop="explainInterfaceEntry(row)">
+                            {{ interfaceExplaining[row.qualified_name || row.name] ? t('生成中...') : (interfaceDetails[row.qualified_name || row.name].explanation_status === 'explained' ? t('重新生成') : t('生成解释')) }}
+                          </button>
+                        </div>
+                        <h4>{{ t('功能解释') }}</h4>
+                        <p>{{ interfaceDetails[row.qualified_name || row.name].feature_explanation }}</p>
+                        <h4>{{ t('业务描述') }}</h4>
+                        <p>{{ interfaceDetails[row.qualified_name || row.name].business_description || t('尚未生成业务描述') }}</p>
+                        <h4>{{ t('业务规则') }}</h4>
+                        <ul v-if="interfaceDetails[row.qualified_name || row.name].business_rules?.length">
+                          <li v-for="(rule, index) in interfaceDetails[row.qualified_name || row.name].business_rules" :key="index">
+                            <span class="interface-rule-type">{{ rule.rule_type || 'business' }}</span>
+                            {{ rule.text }}
+                            <small v-if="rule.evidence?.lines?.length"> · {{ t('源码行') }} {{ rule.evidence.lines.join(', ') }}</small>
+                          </li>
+                        </ul>
+                        <p v-else class="muted">{{ t('尚未生成业务规则') }}</p>
+                      </template>
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </tbody></table></div>
           </template>
         </template>
@@ -1267,6 +1300,7 @@ export default {
       expandedModules: new Set(), moduleEvidence: {}, evidenceLoading: {},
       projectCatalog: [], catalogLoading: false, catalogError: null,
       expandedKeys: new Set(), expandedEntityKeys: new Set(),
+      expandedInterfaceKeys: new Set(), interfaceDetails: {}, interfaceDetailLoading: {}, interfaceDetailErrors: {}, interfaceExplaining: {},
       endpointSearch: '', endpointMethod: '', endpointService: '', endpointPage: 1, endpointPageSize: 25,
       loadedAt: '', loadDuration: 0,
       sequenceZoom: null,
@@ -3428,6 +3462,52 @@ export default {
       const key = this.explanationKey(item)
       this.apiExplanations = { ...this.apiExplanations, [key]: { ...this.explanationState(item), ...patch } }
     },
+    async explainInterfaceEntry(row) {
+      const key = row.qualified_name || row.name
+      this.interfaceExplaining = { ...this.interfaceExplaining, [key]: true }
+      this.interfaceDetailErrors = { ...this.interfaceDetailErrors, [key]: '' }
+      try {
+        const data = await this.$api.request('/api/interface-contract/entry/explain', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repository_snapshot_id: this.snapshotId, qualified_name: key }),
+        })
+        this.interfaceDetails = { ...this.interfaceDetails, [key]: data.entry || {} }
+      } catch (err) {
+        this.interfaceDetailErrors = {
+          ...this.interfaceDetailErrors,
+          [key]: (err.body && (err.body.detail || err.body.message)) || err.message || this.t('生成解释失败'),
+        }
+      } finally {
+        this.interfaceExplaining = { ...this.interfaceExplaining, [key]: false }
+      }
+    },
+    async toggleInterfaceEntry(row) {
+      const key = row.qualified_name || row.name
+      if (this.expandedInterfaceKeys.has(key)) {
+        this.expandedInterfaceKeys.delete(key)
+        this.expandedInterfaceKeys = new Set(this.expandedInterfaceKeys)
+        return
+      }
+      this.expandedInterfaceKeys.add(key)
+      this.expandedInterfaceKeys = new Set(this.expandedInterfaceKeys)
+      if (this.interfaceDetails[key] || this.interfaceDetailLoading[key]) return
+      this.interfaceDetailLoading = { ...this.interfaceDetailLoading, [key]: true }
+      try {
+        const data = await this.$api.get('/api/interface-contract/entry', {
+          repository_snapshot_id: this.snapshotId,
+          qualified_name: key,
+        })
+        this.interfaceDetails = { ...this.interfaceDetails, [key]: data.entry || {} }
+      } catch (err) {
+        this.interfaceDetailErrors = {
+          ...this.interfaceDetailErrors,
+          [key]: (err.body && (err.body.detail || err.body.message)) || err.message || this.t('加载公开接口详情失败'),
+        }
+      } finally {
+        this.interfaceDetailLoading = { ...this.interfaceDetailLoading, [key]: false }
+      }
+    },
     toggleEntity(item) {
       const key = item.node_id || item.qualified_name
       if (this.expandedEntityKeys.has(key)) {
@@ -3726,6 +3806,13 @@ button:disabled { opacity: .55; cursor: wait; }
 .surface-badge { display: inline-block; padding: 1px 7px; border-radius: 10px; background: #eef1f6; color: #55637a; font-size: 11px; }
 .surface-badge.declared { background: #e6f4ea; color: #1f7a3d; }
 .surface-badge.root { background: #fff3e0; color: #8a5a00; }
+.interface-detail { display: grid; gap: 6px; padding: 8px 4px; }
+.interface-detail-head { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.interface-detail h4 { margin: 8px 0 2px; font-size: 13px; color: #252b36; }
+.interface-detail p { margin: 0; color: #4d5665; font-size: 13px; line-height: 1.6; }
+.interface-detail ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.interface-detail li { color: #4d5665; font-size: 13px; line-height: 1.55; }
+.interface-rule-type { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 9px; background: #eef1f6; color: #55637a; font-size: 10px; }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .detail-card { border: 1px solid #eee; padding: 13px; border-radius: 6px; }
 .detail-card h3 { font-size: 14px; margin-bottom: 5px; }

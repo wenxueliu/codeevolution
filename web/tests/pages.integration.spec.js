@@ -595,6 +595,43 @@ describe('repository and knowledge pages', () => {
     expect(wrapper.text()).toContain('现在抽取')
   })
 
+  it('expands a public interface entry with explanation, description and rules', async () => {
+    const entry = {
+      name: 'Client', qualified_name: 'Client', kind: 'class', module: 'pkg.client',
+      file_path: 'pkg/client.py', line: 3, signature: 'class Client',
+      public_surface: 'declared', declared_by: 'pkg/__init__.py', caller_count: 0,
+    }
+    const { wrapper } = mountPage(Knowledge, {
+      '/api/knowledge': {
+        api_contract: { endpoint_count: 0, endpoints: [] },
+        interface_contract: {
+          version: 2, entry_count: 1, declared_count: 1, inferred_count: 0,
+          file_count: 1, entries: [entry],
+        },
+      },
+      '/api/interface-contract/entry': {
+        entry: {
+          ...entry,
+          feature_explanation: 'Client is a public class in pkg.client.',
+          business_description: '客户端门面',
+          business_rules: [{ text: '调用前必须配置地址', rule_type: 'validation', evidence: { lines: [9] } }],
+          explanation_status: 'explained',
+        },
+      },
+    }, { repoName: 'demo' })
+    await flushPromises()
+
+    const tab = wrapper.findAll('.section-nav button').find(button => button.text().includes('公开接口'))
+    await tab.trigger('click')
+    await flushPromises()
+    await wrapper.find('.panel tbody tr.clickable').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('功能解释')
+    expect(wrapper.text()).toContain('客户端门面')
+    expect(wrapper.text()).toContain('调用前必须配置地址')
+  })
+
   it('prefills API explanation settings with the system defaults', async () => {
     const { wrapper } = mountPage(Knowledge, {
       '/api/knowledge': { api_contract: { endpoint_count: 0, endpoints: [] } },
