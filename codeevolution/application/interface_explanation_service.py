@@ -136,6 +136,10 @@ class InterfaceExplanationService:
                     "condition": str(item.get("condition") or ""),
                     "failure_mode": str(item.get("failure_mode") or ""),
                     "evidence": {
+                        "surface": "interface",
+                        "name": entry.get("name") or "",
+                        "qualified_name": entry.get("qualified_name") or "",
+                        "module": entry.get("module") or "",
                         "file": entry.get("file_path") or "",
                         "line": entry.get("line") or 0,
                         "method": entry.get("name") or "",

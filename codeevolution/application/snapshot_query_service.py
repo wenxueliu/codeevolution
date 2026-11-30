@@ -780,6 +780,10 @@ def _interface_entry_details(
                     "condition": condition,
                     "failure_mode": failure,
                     "evidence": {
+                        "surface": "interface",
+                        "name": entry.get("name") or "",
+                        "qualified_name": entry.get("qualified_name") or "",
+                        "module": entry.get("module") or "",
                         "file": entry.get("file_path") or "",
                         "line": entry.get("line") or 0,
                         "method": member_name,

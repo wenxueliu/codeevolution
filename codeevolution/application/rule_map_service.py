@@ -36,7 +36,14 @@ _NEGATIVE_MARKERS = (
     "不允许", "不能", "禁止", "不得", "不可以", "must not", "cannot", "not allowed", "forbidden",
 )
 _POSITIVE_MARKERS = ("允许", "可以", "支持", "allowed", "permitted", "must")
-_BOUND = re.compile(r"(>=|<=|>|<|≥|≤)\s*(-?\d+(?:\.\d+)?)")
+_BOUND = re.compile(
+    r"(大于等于|小于等于|不少于|不超过|至少|最多|大于|小于|>=|<=|>|<|≥|≤)\s*(-?\d+(?:\.\d+)?)"
+)
+_BOUND_OPS = {
+    "大于": ">", "大于等于": ">=", "小于": "<", "小于等于": "<=",
+    "不少于": ">=", "不超过": "<=", "至少": ">=", "最多": "<=",
+    "≥": ">=", "≤": "<=",
+}
 
 MERGE_SIMILARITY = 0.82
 CONFLICT_CONTEXT_SIMILARITY = 0.55
@@ -128,7 +135,7 @@ def _polarity(text: str) -> tuple[bool, bool]:
 def _bounds(text: str) -> list[tuple[str, float]]:
     result = []
     for operator, number in _BOUND.findall(text):
-        result.append((operator.replace("≥", ">=").replace("≤", "<="), float(number)))
+        result.append((_BOUND_OPS.get(operator, operator), float(number)))
     return result
 
 
@@ -154,9 +161,10 @@ def _bounds_conflict(left: tuple[str, float], right: tuple[str, float]) -> bool:
 class RuleMapService:
     """Project interface rules into atoms, groups, quality signals and views."""
 
-    def __init__(self, queries, explanation_store=None):
+    def __init__(self, queries, explanation_store=None, review_store=None):
         self.queries = queries
         self.store = explanation_store
+        self.review_store = review_store
         self._explanation_index: dict[str, list[Any]] | None = None
 
     def build(self, snapshot_id: str, *, level: str = "group") -> dict[str, Any]:
@@ -168,8 +176,15 @@ class RuleMapService:
             interface_entries, interface_atoms, surface="interface"
         )
 
+        statuses = {}
+        if self.review_store is not None:
+            try:
+                statuses = self.review_store.statuses(snapshot_id)
+            except (AttributeError, OSError, ValueError):
+                statuses = {}
         quality = self._quality(
-            [("api", api_groups, api_atoms), ("interface", interface_groups, interface_atoms)]
+            [("api", api_groups, api_atoms), ("interface", interface_groups, interface_atoms)],
+            statuses,
         )
         api_summary = self._summary(api_interfaces, api_atoms, api_groups)
         api_summary.update(
@@ -706,6 +721,7 @@ class RuleMapService:
     def _quality(
         self,
         surfaces: list[tuple[str, list[dict[str, Any]], dict[str, dict[str, Any]]]],
+        statuses: dict[str, str],
     ) -> dict[str, Any]:
         candidates: list[dict[str, Any]] = []
         conflicts: list[dict[str, Any]] = []
@@ -719,7 +735,7 @@ class RuleMapService:
             for group in groups:
                 group_atoms = by_group.get(group["group_key"], [])[:200]
                 group_candidates, group_conflicts = self._analyze_group(
-                    surface, group["group_key"], group_atoms,
+                    surface, group["group_key"], group_atoms, statuses,
                     seen_candidates, seen_conflicts,
                 )
                 group["merge_candidates"] = group_candidates
@@ -737,7 +753,7 @@ class RuleMapService:
 
     def _analyze_group(
         self, surface: str, group_key: str, atoms: list[dict[str, Any]],
-        seen_candidates: set[tuple[str, str, str]],
+        statuses: dict[str, str], seen_candidates: set[tuple[str, str, str]],
         seen_conflicts: set[tuple[str, str, str]],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         candidates: list[dict[str, Any]] = []
@@ -766,7 +782,7 @@ class RuleMapService:
                             "kind": conflict["kind"],
                             "subject": conflict.get("subject") or "",
                             "detail": conflict["detail"],
-                            "status": "open",
+                            "status": statuses.get(conflict_id, "open"),
                             "atom_a": self._rule_payload(left),
                             "atom_b": self._rule_payload(right),
                         }

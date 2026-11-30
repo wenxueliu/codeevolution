@@ -33,6 +33,7 @@ from .infrastructure.explanation_snapshot_store import (
     SnapshotStateError,
 )
 from .infrastructure.llm_config_store import LLMConfigStore
+from .infrastructure.rule_map_store import RuleMapReviewStore
 from .infrastructure.term_store import TermStore
 from .infrastructure.ui_test_store import UiTestStore
 from .infrastructure.webbridge_client import WebBridgeClient, WebBridgeError
@@ -67,6 +68,7 @@ _stores: dict[str, EvolutionStore] = {}
 _audit_store: AuditStore | None = None
 _ui_test_store: UiTestStore | None = None
 _explanation_snapshot_store: ExplanationSnapshotStore | None = None
+_rule_map_review_store: RuleMapReviewStore | None = None
 _term_store: TermStore | None = None
 _api_explanation_batch_scheduler = None
 _adr_store = None
@@ -160,6 +162,12 @@ class LLMConfigRequest(BaseModel):
 
 class KnowledgeExtractionRequest(BaseModel):
     snapshot_id: str = Field(min_length=1, max_length=200)
+
+
+class RuleConflictStatusRequest(BaseModel):
+    repository_snapshot_id: str = Field(min_length=1, max_length=200)
+    status: str = Field(pattern="^(open|accepted|resolved)$")
+    note: str = Field(default="", max_length=2000)
 
 
 class InterfaceExplanationRequest(BaseModel):
@@ -1489,6 +1497,18 @@ def get_explanation_snapshot_store() -> ExplanationSnapshotStore:
     return _explanation_snapshot_store
 
 
+def get_rule_map_review_store() -> RuleMapReviewStore:
+    global _rule_map_review_store
+    dependencies = _request_dependencies.get()
+    if injected := dependencies.get("rule_map_review_store"):
+        return injected
+    if _rule_map_review_store is None:
+        _rule_map_review_store = RuleMapReviewStore(
+            codeevolution_data_dir() / "rule-map.db"
+        )
+    return _rule_map_review_store
+
+
 def get_knowledge_service(repo: str = "") -> tuple[KnowledgeService, bool]:
     """Return a knowledge service and whether the caller owns its lifecycle."""
     dependencies = _request_dependencies.get()
@@ -1978,12 +1998,25 @@ def get_rule_map(snapshot_id: str = Query(..., min_length=1)):
 
     try:
         return RuleMapService(
-            get_snapshot_query_service(), get_explanation_snapshot_store()
+            get_snapshot_query_service(),
+            get_explanation_snapshot_store(),
+            get_rule_map_review_store(),
         ).build(snapshot_id)
     except KeyError as error:
         raise HTTPException(404, "repository snapshot not found") from error
     except RuntimeError as error:
         raise HTTPException(424, str(error)) from error
+
+
+@app.patch("/api/rule-map/conflicts/{conflict_id}")
+def update_rule_map_conflict(conflict_id: str, request: RuleConflictStatusRequest):
+    """Persist a reviewer decision for one detected rule conflict."""
+    try:
+        return get_rule_map_review_store().set_status(
+            request.repository_snapshot_id, conflict_id, request.status, request.note
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.post("/api/knowledge", status_code=202)

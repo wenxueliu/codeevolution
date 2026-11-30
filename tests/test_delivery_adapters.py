@@ -478,3 +478,26 @@ def test_explain_interface_entry_route_returns_generated_sections(monkeypatch):
     assert payload["entry"]["qualified_name"] == "Client"
     assert payload["entry"]["business_description"] == "客户端门面"
     assert payload["entry"]["business_rules"][0]["text"] == "调用前必须配置地址"
+
+
+def test_rule_map_conflict_review_route_persists_status(monkeypatch):
+    class Store:
+        def set_status(self, snapshot_id, conflict_id, status, note=""):
+            return {"snapshot_id": snapshot_id, "conflict_id": conflict_id,
+                    "status": status, "note": note}
+
+    monkeypatch.setattr(api, "get_rule_map_review_store", lambda: Store())
+
+    payload = api.update_rule_map_conflict(
+        "conflict-1",
+        api.RuleConflictStatusRequest(
+            repository_snapshot_id="snap-1", status="resolved", note="checked"
+        ),
+    )
+
+    assert payload == {
+        "snapshot_id": "snap-1",
+        "conflict_id": "conflict-1",
+        "status": "resolved",
+        "note": "checked",
+    }

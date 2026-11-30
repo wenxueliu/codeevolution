@@ -15,8 +15,9 @@
       <summary>{{ t('证据与来源（{count}）', { count: rule.evidence.length }) }}</summary>
       <div v-for="(item, index) in rule.evidence" :key="index" class="rule-evidence-row">
         <div>
-          <code>{{ item.method }} {{ item.path }}</code>
-          <span class="rule-handler">{{ item.handler }}</span>
+          <code v-if="item.surface === 'interface'">{{ item.name }}<template v-if="item.method"> · {{ item.method }}</template></code>
+          <code v-else>{{ item.method }} {{ item.path }}</code>
+          <span class="rule-handler">{{ item.handler || item.module }}</span>
         </div>
         <small>
           {{ item.file }}:{{ item.line }}

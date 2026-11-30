@@ -95,3 +95,65 @@ def test_rule_map_carries_interface_rules_and_integrations():
         {"kind": "database", "count": 1},
         {"kind": "http", "count": 1},
     ]
+
+
+class _QualityStore:
+    def __init__(self):
+        self.nodes = {
+            "GET|/order/a|A.a": {
+                "business_rules": [
+                    {"rule": "订单金额必须大于 10", "rule_type": "validation"},
+                    {"rule": "必须提供有效的 snapshot_id", "rule_type": "validation"},
+                ],
+            },
+            "GET|/order/b|B.b": {
+                "business_rules": [
+                    {"rule": "订单金额必须小于 5", "rule_type": "validation"},
+                    {"rule": "必须提供有效的snapshot_id", "rule_type": "validation"},
+                ],
+            },
+        }
+        self.current = ""
+
+    def list_snapshots_for_repository_snapshot(self, snapshot_id, key):
+        if key in self.nodes:
+            self.current = key
+            return [SimpleNamespace(id="explanation", entry_node_key="node")]
+        return []
+
+    def get_node(self, snapshot_id, node_key):
+        return SimpleNamespace(
+            aggregate_explanation=self.nodes.get(self.current, {}),
+            local_explanation={},
+        )
+
+
+class _QualityQueries:
+    def api_contract(self, snapshot_id):
+        return {
+            "endpoints": [
+                {"method": "GET", "path": "/order/a", "handler": "A.a",
+                 "file": "A.java", "line": 1},
+                {"method": "GET", "path": "/order/b", "handler": "B.b",
+                 "file": "B.java", "line": 2},
+            ]
+        }
+
+
+def test_rule_map_detects_numeric_conflicts_and_near_duplicate_candidates():
+    result = RuleMapService(_QualityQueries(), _QualityStore()).build("snap-1")
+
+    quality = result["quality"]
+    assert quality["summary"]["conflict_count"] == 1
+    assert quality["summary"]["merge_candidate_count"] == 1
+    conflict = quality["conflicts"][0]
+    assert conflict["kind"] == "numeric_bound"
+    assert conflict["status"] == "open"
+    assert {conflict["atom_a"]["text"], conflict["atom_b"]["text"]} == {
+        "订单金额必须大于 10", "订单金额必须小于 5",
+    }
+    candidate = quality["merge_candidates"][0]
+    assert candidate["similarity"] >= 0.82
+    assert {candidate["atom_a"]["text"], candidate["atom_b"]["text"]} == {
+        "必须提供有效的 snapshot_id", "必须提供有效的snapshot_id",
+    }

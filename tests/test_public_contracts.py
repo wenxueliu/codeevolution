@@ -185,6 +185,7 @@ def test_openapi_path_snapshot():
         "/api/repository-snapshots/{snapshot_id}/layers/init",
         "/api/repository-snapshots/{snapshot_id}/metadata",
         "/api/rule-map",
+        "/api/rule-map/conflicts/{conflict_id}",
         "/api/scopes",
         "/api/scopes/{scope_id}",
         "/api/scopes/{scope_id}/members",

@@ -5,40 +5,49 @@
     <UiState v-else-if="map && !hasRules" kind="empty" :title="t('暂无规则')" :message="t('该 Snapshot 还没有可聚合的接口业务规则。请先在「API 契约」中生成端点解释。')" />
     <template v-else-if="map">
       <div class="rule-metrics">
-        <div class="metric">{{ summary.interface_count || 0 }} <small>{{ t('个接口') }}</small></div>
-        <div class="metric">{{ summary.interfaces_with_rules || 0 }} <small>{{ t('个有规则') }}</small></div>
-        <div class="metric">{{ Math.round((summary.coverage || 0) * 100) }}% <small>{{ t('覆盖率') }}</small></div>
-        <div class="metric">{{ summary.group_count || 0 }} <small>{{ t('个分组') }}</small></div>
-        <div class="metric">{{ summary.rule_count || 0 }} <small>{{ t('条规则') }}</small></div>
-        <div class="metric">{{ summary.shared_rule_count || 0 }} <small>{{ t('条共享') }}</small></div>
+        <div class="metric">{{ surfaceSummary.interface_count || 0 }} <small>{{ mode === 'interface' ? t('个公开接口') : t('个接口') }}</small></div>
+        <div class="metric">{{ surfaceSummary.interfaces_with_rules || 0 }} <small>{{ t('个有规则') }}</small></div>
+        <div class="metric">{{ Math.round((surfaceSummary.coverage || 0) * 100) }}% <small>{{ t('覆盖率') }}</small></div>
+        <div class="metric">{{ surfaceSummary.group_count || 0 }} <small>{{ mode === 'interface' ? t('个模块') : t('个分组') }}</small></div>
+        <div class="metric">{{ surfaceSummary.rule_count || 0 }} <small>{{ t('条规则') }}</small></div>
+        <div class="metric">{{ surfaceSummary.shared_rule_count || 0 }} <small>{{ t('条共享') }}</small></div>
       </div>
 
       <div class="rule-toolbar">
         <div class="rule-tabs">
-          <button type="button" :class="{ active: mode === 'rules' }" @click="mode = 'rules'">{{ t('服务规则') }}</button>
-          <button type="button" :class="{ active: mode === 'integration' }" @click="mode = 'integration'">{{ t('跨服务集成') }} ({{ summary.integration_count || 0 }})</button>
+          <button type="button" :class="{ active: mode === 'api' }" @click="switchMode('api')">{{ t('服务规则') }}</button>
+          <button type="button" :class="{ active: mode === 'interface' }" @click="switchMode('interface')">{{ t('公开接口规则') }} ({{ interfaceSummary.rule_count || 0 }})</button>
+          <button type="button" :class="{ active: mode === 'integration' }" @click="switchMode('integration')">{{ t('跨服务集成') }} ({{ summary.integration_count || 0 }})</button>
+          <button type="button" :class="{ active: mode === 'quality' }" @click="switchMode('quality')">{{ t('质量检查') }} ({{ qualityCount }})</button>
         </div>
         <label class="rule-search">
           <input v-model.trim="search" type="search" :placeholder="t('搜索规则、分组或接口')" />
         </label>
-        <label v-if="mode === 'rules'" class="rule-select">
+        <label v-if="mode === 'api' || mode === 'interface'" class="rule-select">
           <select v-model="typeFilter">
             <option value="">{{ t('全部类型') }}</option>
             <option v-for="type in ruleTypes" :key="type" :value="type">{{ t(type) }}</option>
           </select>
         </label>
-        <label v-if="mode === 'rules'" class="rule-check">
+        <label v-if="mode === 'api' || mode === 'interface'" class="rule-check">
           <input v-model="sharedOnly" type="checkbox" /> {{ t('仅共享规则') }}
+        </label>
+        <label v-if="mode === 'quality'" class="rule-select">
+          <select v-model="surfaceFilter">
+            <option value="">{{ t('全部面') }}</option>
+            <option value="api">{{ t('API') }}</option>
+            <option value="interface">{{ t('公开接口') }}</option>
+          </select>
         </label>
         <button type="button" class="secondary sm" :disabled="exporting" @click="exportMap">{{ t('导出规则地图') }}</button>
       </div>
 
-      <div v-if="mode === 'rules'" class="rule-columns">
+      <div v-if="mode === 'api' || mode === 'interface'" class="rule-columns">
         <aside class="rule-groups">
           <button type="button" class="rule-group" :class="{ active: !selectedGroup }" @click="selectGroup('')">
-            <span>{{ t('全部规则') }}</span><small>{{ summary.rule_count || 0 }}</small>
+            <span>{{ t('全部规则') }}</span><small>{{ surfaceSummary.rule_count || 0 }}</small>
           </button>
-          <button v-for="group in groups" :key="group.group_key" type="button" class="rule-group" :class="{ active: selectedGroup === group.group_key }" @click="selectGroup(group.group_key)">
+          <button v-for="group in surfaceGroups" :key="group.group_key" type="button" class="rule-group" :class="{ active: selectedGroup === group.group_key }" @click="selectGroup(group.group_key)">
             <span>{{ group.group_key }}</span><small>{{ group.rule_count }}</small>
           </button>
         </aside>
@@ -46,7 +55,7 @@
         <section class="rule-list">
           <div class="rule-list-head">
             <div>
-              <h3>{{ selectedGroup || t('服务级规则（去重汇总）') }}</h3>
+              <h3>{{ selectedGroup || (mode === 'interface' ? t('公开接口规则（按模块汇总）') : t('服务级规则（去重汇总）')) }}</h3>
               <p v-if="selectedGroup && activeGroup">
                 {{ t('{count} 个接口', { count: activeGroup.interface_count }) }} · {{ t('覆盖率') }} {{ Math.round((activeGroup.coverage || 0) * 100) }}%
               </p>
@@ -56,7 +65,7 @@
 
           <div v-if="selectedGroup && groupInterfaces.length" class="rule-interfaces">
             <button v-for="item in groupInterfaces" :key="item.interface_key" type="button" class="rule-interface" :class="{ active: selectedInterface === item.interface_key }" @click="selectInterface(item.interface_key)">
-              <code>{{ item.method }} {{ item.path }}</code><small>{{ item.rule_count }}</small>
+              <code>{{ item.label || (item.method ? `${item.method} ${item.path}` : item.name) }}</code><small>{{ item.rule_count }}</small>
             </button>
             <button v-if="selectedInterface" type="button" class="rule-interface clear" @click="selectInterface('')">{{ t('清除接口筛选') }}</button>
           </div>
@@ -68,7 +77,7 @@
         </section>
       </div>
 
-      <template v-else>
+      <template v-else-if="mode === 'integration'">
         <div class="integration-summary">
           <span class="integration-chip cross">{{ t('跨服务') }} {{ summary.cross_service_integration_count || 0 }}</span>
           <span v-for="kind in integrationKinds" :key="kind.kind" class="integration-chip">{{ kindLabel(kind.kind) }} {{ kind.count }}</span>
@@ -100,6 +109,56 @@
         </div>
         <UiState v-else kind="empty" :title="t('暂无规则')" :message="t('没有匹配的集成契约')" />
       </template>
+
+      <template v-else>
+        <div class="quality-summary">
+          <span class="integration-chip">{{ t('冲突') }} {{ visibleConflicts.length }}</span>
+          <span class="integration-chip">{{ t('合并候选') }} {{ visibleCandidates.length }}</span>
+          <span class="quality-hint">{{ t('合并候选仅提示，不自动合并；冲突需人工确认。') }}</span>
+        </div>
+
+        <section class="quality-section">
+          <h3>{{ t('规则冲突') }}</h3>
+          <div v-if="visibleConflicts.length" class="quality-list">
+            <article v-for="conflict in visibleConflicts" :key="conflict.conflict_id" class="quality-card conflict">
+              <header>
+                <span class="quality-kind">{{ conflictKindLabel(conflict.kind) }}</span>
+                <span class="quality-status" :class="'status-' + conflict.status">{{ conflictStatusLabel(conflict.status) }}</span>
+                <span class="quality-group">{{ conflict.group_key }}</span>
+              </header>
+              <div class="quality-pair">
+                <div><small>{{ t('规则 A') }}</small><p>{{ conflict.atom_a?.text }}</p><code>{{ sourceLabel(conflict.atom_a) }}</code></div>
+                <div><small>{{ t('规则 B') }}</small><p>{{ conflict.atom_b?.text }}</p><code>{{ sourceLabel(conflict.atom_b) }}</code></div>
+              </div>
+              <p class="quality-detail">{{ conflict.detail }}</p>
+              <div class="quality-actions">
+                <button v-if="conflict.status !== 'accepted'" type="button" class="secondary sm" :disabled="updatingConflicts[conflict.conflict_id]" @click="updateConflict(conflict, 'accepted')">{{ t('接受差异') }}</button>
+                <button v-if="conflict.status !== 'resolved'" type="button" class="secondary sm" :disabled="updatingConflicts[conflict.conflict_id]" @click="updateConflict(conflict, 'resolved')">{{ t('标记已解决') }}</button>
+                <button v-if="conflict.status !== 'open'" type="button" class="secondary sm" :disabled="updatingConflicts[conflict.conflict_id]" @click="updateConflict(conflict, 'open')">{{ t('重新打开') }}</button>
+              </div>
+            </article>
+          </div>
+          <UiState v-else kind="empty" :title="t('暂无冲突')" :message="t('当前规则集没有检测到矛盾规则')" />
+        </section>
+
+        <section class="quality-section">
+          <h3>{{ t('合并候选') }}</h3>
+          <div v-if="visibleCandidates.length" class="quality-list">
+            <article v-for="candidate in visibleCandidates" :key="candidate.candidate_id" class="quality-card candidate">
+              <header>
+                <span class="quality-kind">{{ t('相似度') }} {{ Math.round((candidate.similarity || 0) * 100) }}%</span>
+                <span class="quality-group">{{ candidate.group_key }}</span>
+              </header>
+              <div class="quality-pair">
+                <div><small>{{ t('规则 A') }}</small><p>{{ candidate.atom_a?.text }}</p></div>
+                <div><small>{{ t('规则 B') }}</small><p>{{ candidate.atom_b?.text }}</p></div>
+              </div>
+              <p class="quality-hint">{{ t('仅提示，不自动合并') }}</p>
+            </article>
+          </div>
+          <UiState v-else kind="empty" :title="t('暂无合并候选')" :message="t('当前规则集没有高相似度规则对')" />
+        </section>
+      </template>
     </template>
   </div>
 </template>
@@ -121,32 +180,46 @@ export default {
       map: null,
       loading: false,
       error: '',
-      mode: 'rules',
+      mode: 'api',
       selectedGroup: '',
       selectedInterface: '',
       search: '',
       typeFilter: '',
       kindFilter: '',
+      surfaceFilter: '',
       sharedOnly: false,
       exporting: false,
+      updatingConflicts: {},
     }
   },
   computed: {
     summary() { return this.map?.summary || {} },
-    groups() { return this.map?.groups || [] },
-    serviceRules() { return this.map?.service?.rules || [] },
-    activeGroup() { return this.groups.find(group => group.group_key === this.selectedGroup) || null },
+    interfaceSurface() { return this.map?.interface_surface || {} },
+    interfaceSummary() { return this.interfaceSurface.summary || {} },
+    surfaceSummary() { return this.mode === 'interface' ? this.interfaceSummary : this.summary },
+    surfaceGroups() { return this.mode === 'interface' ? this.interfaceSurface.groups || [] : this.map?.groups || [] },
+    surfaceRules() { return this.mode === 'interface' ? this.interfaceSurface.service?.rules || [] : this.map?.service?.rules || [] },
+    activeGroup() { return this.surfaceGroups.find(group => group.group_key === this.selectedGroup) || null },
     groupInterfaces() { return this.activeGroup?.interfaces || [] },
-    ruleTypes() { return [...new Set(this.serviceRules.map(rule => rule.rule_type).filter(Boolean))].sort() },
+    ruleTypes() { return [...new Set(this.surfaceRules.map(rule => rule.rule_type).filter(Boolean))].sort() },
     baseRules() {
-      if (!this.selectedGroup) return this.serviceRules
-      return this.serviceRules.filter(rule => (rule.groups || []).includes(this.selectedGroup))
+      if (!this.selectedGroup) return this.surfaceRules
+      return this.surfaceRules.filter(rule => (rule.groups || []).includes(this.selectedGroup))
     },
     visibleRules() { return this.baseRules.filter(rule => this.matchesRule(rule)) },
     integrationItems() { return this.map?.integrations?.items || [] },
     integrationKinds() { return this.map?.integrations?.by_kind || [] },
     visibleIntegrations() { return this.integrationItems.filter(item => this.matchesIntegration(item)) },
-    hasRules() { return (this.summary.rule_count || 0) > 0 || (this.summary.integration_count || 0) > 0 },
+    qualityConflicts() { return this.map?.quality?.conflicts || [] },
+    qualityCandidates() { return this.map?.quality?.merge_candidates || [] },
+    visibleConflicts() { return this.qualityConflicts.filter(item => this.matchesQuality(item)) },
+    visibleCandidates() { return this.qualityCandidates.filter(item => this.matchesQuality(item)) },
+    qualityCount() { return (this.qualityConflicts.length || 0) + (this.qualityCandidates.length || 0) },
+    hasRules() {
+      return (this.summary.rule_count || 0) > 0
+        || (this.interfaceSummary.rule_count || 0) > 0
+        || (this.summary.integration_count || 0) > 0
+    },
   },
   watch: {
     snapshotId() { this.load() },
@@ -167,6 +240,14 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    switchMode(mode) {
+      if (this.mode === mode) return
+      this.mode = mode
+      this.selectedGroup = ''
+      this.selectedInterface = ''
+      this.typeFilter = ''
+      this.sharedOnly = false
     },
     selectGroup(key) {
       this.selectedGroup = this.selectedGroup === key ? '' : key
@@ -192,6 +273,49 @@ export default {
       return [item.target, item.operation, item.input_or_key, item.result_usage,
         item.method, item.path, item.handler]
         .some(value => String(value || '').toLowerCase().includes(query))
+    },
+    matchesQuality(item) {
+      if (this.surfaceFilter && item.surface !== this.surfaceFilter) return false
+      const query = this.search.trim().toLowerCase()
+      if (!query) return true
+      return [item.kind, item.group_key, item.detail, item.atom_a?.text, item.atom_b?.text,
+        item.atom_a?.source_interfaces?.join(' '), item.atom_b?.source_interfaces?.join(' ')]
+        .some(value => String(value || '').toLowerCase().includes(query))
+    },
+    sourceLabel(rule) {
+      const key = (rule?.source_interfaces || [])[0] || ''
+      return key.startsWith('interface:') ? key.slice('interface:'.length) : key
+    },
+    conflictKindLabel(kind) {
+      return {
+        numeric_bound: this.t('数值边界'),
+        negation: this.t('否定'),
+        failure_mode: this.t('失败模式'),
+        state_transition: this.t('状态迁移'),
+      }[kind] || kind
+    },
+    conflictStatusLabel(status) {
+      return {
+        open: this.t('待确认'),
+        accepted: this.t('已接受'),
+        resolved: this.t('已解决'),
+      }[status] || status
+    },
+    async updateConflict(conflict, status) {
+      this.updatingConflicts = { ...this.updatingConflicts, [conflict.conflict_id]: true }
+      try {
+        await this.$api.request(`/api/rule-map/conflicts/${encodeURIComponent(conflict.conflict_id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repository_snapshot_id: this.snapshotId, status }),
+        })
+        conflict.status = status
+        this.map = { ...this.map }
+      } catch (err) {
+        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('更新冲突状态失败')
+      } finally {
+        this.updatingConflicts = { ...this.updatingConflicts, [conflict.conflict_id]: false }
+      }
     },
     kindLabel(kind) {
       if (['http', 'rpc', 'message'].includes(kind)) return this.t('HTTP / RPC / 消息')
@@ -222,7 +346,7 @@ export default {
 .rule-metrics { display: flex; flex-wrap: wrap; gap: 18px; }
 .rule-metrics .metric { margin-bottom: 0; }
 .rule-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #eef0f4; border-bottom: 1px solid #eef0f4; }
-.rule-tabs { display: flex; gap: 4px; }
+.rule-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .rule-tabs button { border: 1px solid #dfe3ea; background: #fff; color: #4d5665; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
 .rule-tabs button.active { border-color: #e94560; color: #e94560; background: #fff0f2; }
 .rule-search { flex: 1 1 180px; min-width: 160px; }
@@ -246,7 +370,7 @@ export default {
 .rule-interface.clear { border-style: dashed; }
 .rule-interface small { color: #8a94a6; }
 .rule-cards { display: grid; gap: 8px; }
-.integration-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.integration-summary, .quality-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .integration-chip { border-radius: 12px; background: #eef1f6; color: #55637a; padding: 3px 9px; font-size: 11px; }
 .integration-chip.cross { background: #fff0f2; color: #c82d48; }
 .integration-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
@@ -262,6 +386,26 @@ export default {
 .integration-card dd { margin: 0; color: #4d5665; }
 .integration-card footer { border-top: 1px dashed #e6e9ef; padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #8a94a6; }
 .integration-card footer code { color: #4d5665; }
+.quality-hint { color: #8a94a6; font-size: 12px; }
+.quality-section { display: grid; gap: 8px; }
+.quality-section h3 { margin: 4px 0 0; font-size: 14px; color: #252b36; }
+.quality-list { display: grid; gap: 8px; }
+.quality-card { border: 1px solid #e2e5eb; border-radius: 8px; padding: 12px; background: #fff; display: grid; gap: 8px; }
+.quality-card.conflict { border-left: 3px solid #d1435b; }
+.quality-card.candidate { border-left: 3px solid #b0791f; }
+.quality-card header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.quality-kind { font-size: 11px; background: #eef1f6; color: #55637a; border-radius: 3px; padding: 1px 6px; }
+.quality-status { font-size: 11px; border-radius: 9px; padding: 1px 7px; background: #fff3e0; color: #8a5a00; }
+.quality-status.status-accepted { background: #e6f4ea; color: #1f7a3d; }
+.quality-status.status-resolved { background: #e8eefc; color: #2f4f9e; }
+.quality-group { margin-left: auto; color: #8a94a6; font-size: 11px; }
+.quality-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.quality-pair div { border: 1px dashed #e6e9ef; border-radius: 6px; padding: 8px; display: grid; gap: 4px; }
+.quality-pair small { color: #8a94a6; font-size: 10px; }
+.quality-pair p { margin: 0; color: #252b36; font-size: 13px; line-height: 1.55; }
+.quality-pair code { color: #8a94a6; font-size: 11px; word-break: break-all; }
+.quality-detail { margin: 0; color: #8d2437; font-size: 12px; }
+.quality-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 @media (max-width: 900px) {
   .rule-columns { grid-template-columns: minmax(0, 1fr); }
   .rule-groups { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }
