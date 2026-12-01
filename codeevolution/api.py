@@ -2012,6 +2012,27 @@ def get_rule_map(snapshot_id: str = Query(..., min_length=1)):
         raise HTTPException(424, str(error)) from error
 
 
+@app.get("/api/rule-map/cross-service")
+def get_cross_service_rule_map(view_id: str = Query(..., min_length=1)):
+    """Compose cross-service rules along a generated topology artifact."""
+    from .application.cross_service_rule_service import CrossServiceRuleService
+
+    service = CrossServiceRuleService(
+        get_snapshot_query_service(),
+        get_explanation_snapshot_store(),
+        get_rule_map_review_store(),
+        get_graph_artifact_service(),
+    )
+    try:
+        return service.build(view_id)
+    except KeyError as error:
+        raise HTTPException(404, "view not found") from error
+    except RuntimeError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
 @app.post("/api/rule-map/snapshot")
 def save_rule_map_snapshot(request: RuleMapSaveRequest):
     """Persist the current deterministic rule map (atoms + digest + payload)."""

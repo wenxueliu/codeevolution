@@ -70,6 +70,7 @@ codeevolution interface-contract --snapshot-id <id> [-o interface-contract] [--f
 
 # 业务规则地图：接口规则 → 资源分组 → 服务级规则（基于已生成的 API 解释）
 codeevolution rule-map --snapshot-id <id> [--level service|group|interface] [--format markdown|json]
+codeevolution rule-map --view-id <view-id>          # 跨服务规则（需先生成拓扑 Artifact）
 
 # Web 控制台
 codeevolution web                    # http://0.0.0.0:8765

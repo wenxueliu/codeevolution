@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |------|------|
 | 文档版本 | 1.0（草案） |
-| 状态 | Phase 1–3 已实现（规则地图、质量复核、规则集落库、服务级不变量与 LLM 归纳） |
+| 状态 | Phase 1–4 已实现（规则地图、质量复核、服务级规则、跨服务规则） |
 | 日期 | 2026-11-28 |
 | 目标 | 从接口级业务规则自底向上聚合出分组规则、服务规则、跨服务规则，并保持完整证据链 |
 | 依赖能力 | #1 API 契约、#10 错误目录、#12 统一服务拓扑、#17 公开接口契约 |
@@ -407,6 +407,7 @@ GET  /api/rule-map?snapshot_id=<id>
 POST /api/rule-map/snapshot
 GET  /api/rule-map/saved?repository_snapshot_id=<id>
 GET  /api/rule-map/atoms?repository_snapshot_id=<id>
+GET  /api/rule-map/cross-service?view_id=<id>
 POST /api/rule-map/merge-candidates/{candidate_id}/merge
 POST /api/rule-map/service/synthesize
 PATCH /api/rule-map/conflicts/{conflict_id}
@@ -495,12 +496,14 @@ codeevolution rule-map --snapshot-id <id> --server http://127.0.0.1:8765
 - [x] Web「服务级规则」页签（不变量、共享、本地、生成建议）；
 - [x] CLI `rule-map --level service`。
 
-### Phase 4：跨服务规则
+### Phase 4：跨服务规则 — 已实现
 
-- 结合 `graph_views` / `TopologyArtifact` / `flow`；
-- 生成 contract/consistency/security/budget 四类规则与错配；
-- 跨服务规则地图与导出；
-- 人工确认状态（open/resolved/accepted）。
+- [x] 读取 Graph View 的 Topology Artifact（`endpoint_dependencies` / `services`）；
+- [x] 组合 caller/callee 规则，输出 contract / consistency / security / budget；
+- [x] 规则类型 `obligation / assumption / mismatch`，保留来源规则与拓扑证据；
+- [x] `GET /api/rule-map/cross-service?view_id=` 与 `rule-map --view-id`；
+- [x] Graph View「跨服务规则」面板（义务/假设/错配统计与逐边明细）；
+- [ ] 跨服务规则人工确认状态持久化（当前只读投影）。
 
 ---
 

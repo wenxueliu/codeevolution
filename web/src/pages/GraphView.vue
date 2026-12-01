@@ -68,6 +68,40 @@
             <el-empty v-else :description="t('未在当前快照中发现跨服务调用边。')" :image-size="70" />
           </el-card>
 
+          <el-card class="panel" shadow="never" data-testid="cross-service-rules">
+            <template #header><div class="panel-heading"><div><h2>{{ t('跨服务规则') }}</h2><p class="muted">{{ t('沿当前拓扑边组合调用方/被调用方的业务规则。') }}</p></div><el-button size="small" :loading="crossRulesLoading" @click="loadCrossRules">{{ t('刷新规则') }}</el-button></div></template>
+            <UiState v-if="crossRulesError" kind="error" :title="t('加载跨服务规则失败')" :message="crossRulesError" :action-label="t('重试')" @action="loadCrossRules" />
+            <el-skeleton v-else-if="crossRulesLoading" :rows="3" animated />
+            <template v-else-if="crossRules">
+              <el-space wrap class="rule-summary">
+                <el-tag>{{ t('服务') }} {{ crossRules.summary?.services || 0 }}</el-tag>
+                <el-tag>{{ t('调用边') }} {{ crossRules.summary?.edges || 0 }}</el-tag>
+                <el-tag>{{ t('规则') }} {{ crossRules.summary?.rules || 0 }}</el-tag>
+                <el-tag type="success">{{ t('义务') }} {{ crossRules.summary?.obligations || 0 }}</el-tag>
+                <el-tag type="warning">{{ t('假设') }} {{ crossRules.summary?.assumptions || 0 }}</el-tag>
+                <el-tag type="danger">{{ t('错配') }} {{ crossRules.summary?.mismatches || 0 }}</el-tag>
+              </el-space>
+              <el-table v-if="crossRules.edges?.length" :data="crossRules.edges" size="small" row-key="edge_id" :max-height="tableMaxHeight">
+                <el-table-column type="expand">
+                  <template #default="{ row }">
+                    <div v-for="(rule, index) in row.rules" :key="index" class="cross-rule">
+                      <el-tag size="small" :type="rule.kind === 'mismatch' ? 'danger' : rule.kind === 'assumption' ? 'warning' : 'success'">{{ rule.category }} / {{ rule.kind }}</el-tag>
+                      <span>{{ rule.statement }}</span>
+                      <small v-if="rule.source_rules?.length">{{ t('规则来源') }}：{{ rule.source_rules.map(item => item.text).join(' · ') }}</small>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="t('调用方')" min-width="160"><template #default="{ row }">{{ row.caller?.display_name || row.caller?.member_id }}</template></el-table-column>
+                <el-table-column label="→" width="50" align="center" />
+                <el-table-column :label="t('被调用方')" min-width="160"><template #default="{ row }">{{ row.callee?.display_name || row.callee?.member_id }}</template></el-table-column>
+                <el-table-column :label="t('类型')" width="100"><template #default="{ row }"><el-tag size="small">{{ row.kind }}</el-tag></template></el-table-column>
+                <el-table-column :label="t('义务/假设/错配')" width="150"><template #default="{ row }">{{ edgeRuleCounts(row) }}</template></el-table-column>
+              </el-table>
+              <el-empty v-else :description="t('暂无跨服务规则')" :image-size="60" />
+            </template>
+            <el-empty v-else :description="t('暂无跨服务规则')" :image-size="60" />
+          </el-card>
+
           <section class="visual-grid">
             <el-card class="panel" shadow="never">
               <template #header><div class="panel-heading"><h2>{{ t('覆盖情况') }}</h2><el-tag :type="coverageTagType(artifact.coverage?.status)">{{ statusText(artifact.coverage?.status) }}</el-tag></div></template>
@@ -134,7 +168,7 @@ import { t } from '../i18n.js'
 export default {
   components: { UiState, TopologyGraph },
   props: { viewId: { type: String, default: '' } },
-  data() { return { viewCatalog: [], catalogLoading: false, catalogError: null, artifact: null, selectedService: '', impact: {}, flow: {}, method: 'GET', path: '', loading: false, artifactLoading: false, analysisLoading: false, error: null, analysisError: null, jobStatus: null, pollTimer: null, viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280 } },
+  data() { return { viewCatalog: [], catalogLoading: false, catalogError: null, artifact: null, selectedService: '', impact: {}, flow: {}, method: 'GET', path: '', loading: false, artifactLoading: false, analysisLoading: false, error: null, analysisError: null, jobStatus: null, pollTimer: null, crossRules: null, crossRulesLoading: false, crossRulesError: '', viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280 } },
   computed: {
     descriptionColumns() {
       if (this.viewportWidth <= 600) return 1
@@ -204,7 +238,24 @@ export default {
     syncViewport() { this.viewportWidth = window.innerWidth },
     async loadCatalog() { this.catalogLoading = true; this.catalogError = null; try { const response = await this.$api.get('/api/graph-views'); this.viewCatalog = response.views || [] } catch (error) { this.catalogError = error } finally { this.catalogLoading = false } },
     memberNames(view) { return (view.members || []).map((member) => member.display_name || member.member_id).join('、') || this.t('无成员') },
-    async load() { if (!this.viewId) { this.loading = false; this.error = null; return }; this.loading = true; this.error = null; try { const response = await this.$api.get(`/api/graph-views/${this.viewId}/artifacts/topology`); this.artifact = response.artifact; const first = this.services[0]?.member_id; if (first) await this.selectService(first) } catch (error) { if (error.status === 404 && (error.body?.detail === 'artifact_not_generated' || error.body?.error?.code === 'artifact_not_generated')) this.artifact = null; else this.error = error } finally { this.loading = false } },
+    async load() { if (!this.viewId) { this.loading = false; this.error = null; return }; this.loading = true; this.error = null; try { const response = await this.$api.get(`/api/graph-views/${this.viewId}/artifacts/topology`); this.artifact = response.artifact; const first = this.services[0]?.member_id; if (first) await this.selectService(first); await this.loadCrossRules() } catch (error) { if (error.status === 404 && (error.body?.detail === 'artifact_not_generated' || error.body?.error?.code === 'artifact_not_generated')) this.artifact = null; else this.error = error } finally { this.loading = false } },
+    async loadCrossRules() {
+      if (!this.viewId || !this.artifact) return
+      this.crossRulesLoading = true
+      this.crossRulesError = ''
+      try {
+        this.crossRules = await this.$api.get('/api/rule-map/cross-service', { view_id: this.viewId })
+      } catch (error) {
+        this.crossRulesError = error.message || this.t('加载跨服务规则失败')
+      } finally {
+        this.crossRulesLoading = false
+      }
+    },
+    edgeRuleCounts(row) {
+      const counts = { obligation: 0, assumption: 0, mismatch: 0 }
+      for (const rule of row.rules || []) counts[rule.kind] = (counts[rule.kind] || 0) + 1
+      return `${counts.obligation || 0} / ${counts.assumption || 0} / ${counts.mismatch || 0}`
+    },
     async generate() { this.artifactLoading = true; this.error = null; try { const response = await this.$api.request(`/api/graph-views/${this.viewId}/artifact-jobs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ artifact_kind: 'topology', params: {} }) }); this.jobStatus = response.job; if (response.job?.status === 'completed') await this.load(); else this.startPolling(response.job?.id) } catch (error) { this.error = error } finally { this.artifactLoading = false } },
     startPolling(jobId) { this.stopPolling(); if (!jobId) return; const poll = async () => { try { const response = await this.$api.get(`/api/graph-artifact-jobs/${jobId}`); this.jobStatus = response.job; if (['completed', 'failed', 'cancelled', 'interrupted'].includes(response.job?.status)) { this.stopPolling(); if (response.job.status === 'completed') await this.load(); else this.error = new Error(response.job.error_message || `Artifact Job ${response.job.status}`) } } catch (error) { this.stopPolling(); this.error = error } }; this.pollTimer = window.setInterval(poll, 2000); poll() },
     stopPolling() { if (this.pollTimer) { window.clearInterval(this.pollTimer); this.pollTimer = null } },
@@ -239,7 +290,7 @@ export default {
 .page-header p { color: #777; font-size: 13px; }
 .view-meta { margin-bottom: 20px; }.panel { margin-bottom: 20px; }.panel h2, .panel h3 { margin: 0; }.panel-heading, .analysis-heading { display: flex; justify-content: space-between; gap: 20px; align-items: center; }.panel-heading p { margin: 5px 0 0; }.service-list { margin: 0 0 16px; }.service-list small { margin-left: 5px; opacity: .75; }.edge-card pre, pre { overflow: auto; max-height: 180px; padding: 10px; background: #f6f8fa; border-radius: 6px; font-size: 12px; }
 .page-actions { display:flex; gap:10px; align-items:center; }
-.visual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }.coverage-list { display: grid; gap: 18px; }.coverage-label { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }.collector-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }.coverage-row p { margin: 5px 0 0; font-size: 12px; }.resource-table { margin-top: 14px; }.compact-table { margin-top: 12px; }.analysis-panel { overflow: hidden; }.analysis-heading { align-items: start; }.analysis-heading h2 { margin-bottom: 4px; }.analysis-heading .el-form { margin: 0; }.analysis-heading :deep(.el-form-item) { margin: 0; }.method-input { width: 82px; }.path-input { width: 190px; margin-left: 6px; }.analysis-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }.analysis-columns :deep(.el-card__header) { padding: 12px 14px; }.analysis-columns :deep(.el-card__body) { min-height: 90px; padding: 14px; }.path-tag { margin: 0 6px 6px 0; }.path-tag small { margin-left: 6px; opacity: .8; }.analysis-warning { margin-top: 14px; }.flow-card { margin-top: 18px; }.muted { color: #667085; }.view-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }.view-card :deep(.el-card__body) { display: flex; align-items: center; justify-content: space-between; gap: 16px; }.view-card h2 { margin: 0 0 6px; font-size: 18px; }.view-card p { margin: 0 0 6px; color: #667085; font-size: 13px; }.view-card code { overflow-wrap: anywhere; font-size: 11px; color: #666; }.artifact-empty { text-align: center; }.primary { border: 0; border-radius: 5px; padding: 9px 15px; color: #fff; background: #315d9b; cursor: pointer; }.secondary { color: #315d9b; text-decoration: none; }.entry-input { display: flex; gap: 6px; }
+.visual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }.coverage-list { display: grid; gap: 18px; }.coverage-label { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }.collector-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }.coverage-row p { margin: 5px 0 0; font-size: 12px; }.resource-table { margin-top: 14px; }.compact-table { margin-top: 12px; }.analysis-panel { overflow: hidden; }.analysis-heading { align-items: start; }.analysis-heading h2 { margin-bottom: 4px; }.analysis-heading .el-form { margin: 0; }.analysis-heading :deep(.el-form-item) { margin: 0; }.method-input { width: 82px; }.path-input { width: 190px; margin-left: 6px; }.analysis-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }.analysis-columns :deep(.el-card__header) { padding: 12px 14px; }.analysis-columns :deep(.el-card__body) { min-height: 90px; padding: 14px; }.path-tag { margin: 0 6px 6px 0; }.path-tag small { margin-left: 6px; opacity: .8; }.analysis-warning { margin-top: 14px; }.flow-card { margin-top: 18px; }.muted { color: #667085; }.view-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }.view-card :deep(.el-card__body) { display: flex; align-items: center; justify-content: space-between; gap: 16px; }.view-card h2 { margin: 0 0 6px; font-size: 18px; }.view-card p { margin: 0 0 6px; color: #667085; font-size: 13px; }.view-card code { overflow-wrap: anywhere; font-size: 11px; color: #666; }.artifact-empty { text-align: center; }.primary { border: 0; border-radius: 5px; padding: 9px 15px; color: #fff; background: #315d9b; cursor: pointer; }.secondary { color: #315d9b; text-decoration: none; }.entry-input { display: flex; gap: 6px; }.rule-summary { margin-bottom: 10px; }.cross-rule { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px dashed #e6e9ef; }.cross-rule:last-child { border-bottom: 0; }.cross-rule span { color: #252b36; font-size: 13px; }.cross-rule small { color: #8a94a6; font-size: 11px; }
 @media (max-width: 900px) { .visual-grid, .analysis-columns { grid-template-columns: 1fr; }.analysis-heading { display: block; }.analysis-heading .el-form { margin-top: 12px; } }
 @media (max-width: 720px) {
   .page-header { display: block; margin-bottom: 14px; }

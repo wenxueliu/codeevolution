@@ -567,3 +567,25 @@ def test_rule_map_service_synthesis_route(monkeypatch):
     )
 
     assert payload["service_rules"][0]["statement"] == "所有接口必须校验租户"
+
+
+def test_cross_service_rule_route(monkeypatch):
+    from codeevolution.application import cross_service_rule_service
+
+    monkeypatch.setattr(api, "get_snapshot_query_service", lambda: object())
+    monkeypatch.setattr(api, "get_explanation_snapshot_store", lambda: object())
+    monkeypatch.setattr(api, "get_rule_map_review_store", lambda: object())
+    monkeypatch.setattr(api, "get_graph_artifact_service", lambda: object())
+    monkeypatch.setattr(
+        cross_service_rule_service.CrossServiceRuleService, "build",
+        lambda self, view_id: {
+            "view_id": view_id,
+            "summary": {"edges": 1},
+            "edges": [{"edge_id": "e1", "rules": [{"kind": "obligation"}]}],
+        },
+    )
+
+    payload = api.get_cross_service_rule_map("view-1")
+
+    assert payload["view_id"] == "view-1"
+    assert payload["summary"]["edges"] == 1

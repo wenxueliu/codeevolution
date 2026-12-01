@@ -1321,35 +1321,64 @@ def _render_rule_map_markdown(result: dict, level: str = "group") -> str:
 
 
 def cmd_rule_map(args):
-    """Aggregate existing interface business rules into resource groups."""
+    """Aggregate interface business rules, or compose cross-service rules."""
     runtime = None
     store = None
+    review_store = None
     try:
-        if args.server:
-            _status, result, _headers = _request_json(
-                args.server,
-                "GET",
-                "/api/rule-map?" + urlencode({
-                    "snapshot_id": args.snapshot_id,
-                    "level": args.level,
-                }),
+        if args.view_id:
+            if args.server:
+                _status, result, _headers = _request_json(
+                    args.server,
+                    "GET",
+                    "/api/rule-map/cross-service?" + urlencode({"view_id": args.view_id}),
+                )
+            else:
+                from .application.cross_service_rule_service import CrossServiceRuleService
+                from .infrastructure.explanation_snapshot_store import ExplanationSnapshotStore
+                from .infrastructure.rule_map_store import RuleMapReviewStore
+
+                runtime = SnapshotRuntime(analysis_data_dir())
+                explanation_path = analysis_data_dir() / "api-explanations.db"
+                if explanation_path.exists():
+                    store = ExplanationSnapshotStore(explanation_path)
+                review_store = RuleMapReviewStore(analysis_data_dir() / "rule-map.db")
+                result = CrossServiceRuleService(
+                    runtime.snapshot_queries, store, review_store, runtime.graph_artifacts
+                ).build(args.view_id)
+            content = (
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+                if args.format == "json"
+                else _render_cross_service_rules_markdown(result)
             )
         else:
-            from .application.rule_map_service import RuleMapService
-            from .infrastructure.explanation_snapshot_store import ExplanationSnapshotStore
+            if not args.snapshot_id:
+                raise CLIContractError("--snapshot-id or --view-id is required", 2)
+            if args.server:
+                _status, result, _headers = _request_json(
+                    args.server,
+                    "GET",
+                    "/api/rule-map?" + urlencode({
+                        "snapshot_id": args.snapshot_id,
+                        "level": args.level,
+                    }),
+                )
+            else:
+                from .application.rule_map_service import RuleMapService
+                from .infrastructure.explanation_snapshot_store import ExplanationSnapshotStore
 
-            runtime = SnapshotRuntime(analysis_data_dir())
-            path = analysis_data_dir() / "api-explanations.db"
-            if path.exists():
-                store = ExplanationSnapshotStore(path)
-            result = RuleMapService(runtime.snapshot_queries, store).build(
-                args.snapshot_id, level=args.level
+                runtime = SnapshotRuntime(analysis_data_dir())
+                path = analysis_data_dir() / "api-explanations.db"
+                if path.exists():
+                    store = ExplanationSnapshotStore(path)
+                result = RuleMapService(runtime.snapshot_queries, store).build(
+                    args.snapshot_id, level=args.level
+                )
+            content = (
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+                if args.format == "json"
+                else _render_rule_map_markdown(result, args.level)
             )
-        content = (
-            json.dumps(result, ensure_ascii=False, indent=2) + "\n"
-            if args.format == "json"
-            else _render_rule_map_markdown(result, args.level)
-        )
         if args.output:
             _write_text_output(Path(args.output), content)
             print(f"Wrote rule map to {args.output}")
@@ -2279,10 +2308,11 @@ def main():
         "rule-map",
         help="Aggregate existing interface business rules into resource groups",
     )
-    p.add_argument("--snapshot-id", required=True, help="Published repository snapshot ID")
+    p.add_argument("--snapshot-id", default="", help="Published repository snapshot ID")
+    p.add_argument("--view-id", default="", help="Graph View ID for cross-service rules")
     p.add_argument(
         "--level",
-        choices=("service", "group", "interface"),
+        choices=("service", "group", "interface", "cross-service"),
         default="group",
         help="Projection level (default: group)",
     )
