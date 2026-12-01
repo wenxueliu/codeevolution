@@ -107,6 +107,8 @@ def test_openapi_path_snapshot():
     assert sorted(schema["paths"]) == [
         "/api/adr/agent-settings",
         "/api/adr/backtest-runs",
+        "/api/adr/backtest-runs/batch",
+        "/api/adr/backtest-runs/batches/{batch_id}",
         "/api/adr/backtest-runs/{run_id}",
         "/api/adr/backtest-runs/{run_id}/cancel",
         "/api/adr/backtest-runs/{run_id}/logs",
