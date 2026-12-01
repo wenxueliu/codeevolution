@@ -404,3 +404,99 @@ def test_agent_backtest_can_be_cancelled(tmp_path):
         assert payload["run"]["status"] == "cancelled", payload["run"]
         assert payload["backtest"] is None
         scheduler.close()
+
+
+def _extra_draft(store, index: int) -> dict:
+    generation = store.create_generation(
+        member_id="member-1",
+        source_kind="text",
+        source_ref=f"决策 {index}",
+        source_payload={"text": {"text": "决策"}},
+        source_digest=f"sha256:extra{index}",
+        status="succeeded",
+    )
+    return store.create_draft(
+        generation_id=generation["id"],
+        member_id="member-1",
+        source_kind="text",
+        source_ref=f"决策 {index}",
+        title=f"批量草稿 {index}",
+        slug=f"batch-draft-{index}",
+        markdown=DRAFT_MARKDOWN,
+        status="proposed",
+        confidence=0.7,
+    )
+
+
+def test_batch_backtest_queues_one_run_per_draft(tmp_path):
+    _repo, store, _service, draft, agent_script, client = _setup(tmp_path, VALID_RESULT)
+    extras = [_extra_draft(store, index) for index in range(2)]
+    draft_ids = [draft["id"], *(item["id"] for item in extras)]
+    with client:
+        _configure(client, agent_script)
+        created = client.post(
+            "/api/adr/backtest-runs/batch",
+            json={"draft_ids": draft_ids + [draft_ids[0]]},
+        )
+        assert created.status_code == 202, created.text
+        batch = created.json()
+        batch_id = batch["batch_id"]
+        assert batch_id
+        # Duplicate ids collapse; the inline test scheduler already ran them.
+        assert len(batch["runs"]) == 3
+        assert batch["skipped"] == []
+        assert {run["batch_id"] for run in batch["runs"]} == {batch_id}
+        # The POST response reflects the queued state; execution is asynchronous.
+        assert {run["status"] for run in batch["runs"]} == {"queued"}
+
+        progress = client.get(f"/api/adr/backtest-runs/batches/{batch_id}").json()
+        assert progress["progress"]["total"] == 3
+        assert progress["progress"]["finished"] == 3
+        assert progress["progress"]["failed"] == 0
+        assert progress["progress"]["percent"] == 100
+        by_draft = {item["draft_id"]: item for item in progress["items"]}
+        assert set(by_draft) == set(draft_ids)
+        assert all(item["verdict"] == "consistent" for item in by_draft.values())
+        assert all(item["confidence"] == 0.92 for item in by_draft.values())
+
+        listing = client.get(
+            "/api/adr/backtest-runs", params={"batch_id": batch_id}
+        ).json()
+        assert len(listing["items"]) == 3
+
+        # Each draft received the canonical backtest and the ADR section.
+        for draft_id in draft_ids:
+            payload = client.get(f"/api/adr/drafts/{draft_id}").json()
+            assert payload["backtest"]["verdict"] == "consistent"
+
+
+def test_batch_backtest_reports_skipped_drafts(tmp_path):
+    _repo, store, _service, draft, agent_script, client = _setup(tmp_path, VALID_RESULT)
+    running = store.create_backtest_run(
+        {
+            "draft_id": _extra_draft(store, 0)["id"],
+            "member_id": "member-1",
+            "status": "running",
+            "mode": "agent",
+        }
+    )
+    with client:
+        _configure(client, agent_script)
+        created = client.post(
+            "/api/adr/backtest-runs/batch",
+            json={"draft_ids": [draft["id"], running["draft_id"], "missing-draft"]},
+        )
+        assert created.status_code == 202, created.text
+        batch = created.json()
+        assert len(batch["runs"]) == 1
+        reasons = {item["draft_id"]: item["reason"] for item in batch["skipped"]}
+        assert "已有回测在进行中" in reasons[running["draft_id"]]
+        assert "draft not found" in reasons["missing-draft"]
+
+        progress = client.get(
+            f"/api/adr/backtest-runs/batches/{batch['batch_id']}"
+        ).json()
+        assert progress["progress"]["total"] == 1
+        assert progress["progress"]["finished"] == 1
+        # The pre-existing run keeps its own batch (empty) and is not re-labelled.
+        assert store.get_backtest_run(running["id"])["batch_id"] == ""

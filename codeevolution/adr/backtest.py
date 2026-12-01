@@ -22,6 +22,7 @@ import shlex
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -137,7 +138,14 @@ class BacktestService:
 
     # ── run creation / lookup ────────────────────────────────────────
 
-    def start_run(self, draft_id: str, *, runner: str = "", mode: str = "agent") -> dict[str, Any]:
+    def start_run(
+        self,
+        draft_id: str,
+        *,
+        runner: str = "",
+        mode: str = "agent",
+        batch_id: str = "",
+    ) -> dict[str, Any]:
         draft = self.store.get_draft(draft_id)
         if draft is None:
             raise BacktestError("draft not found", 404)
@@ -162,6 +170,7 @@ class BacktestService:
                     "task_path": "",
                     "result_path": "",
                     "log_path": "",
+                    "batch_id": batch_id,
                     "created_at": _now(),
                 }
             )
@@ -185,6 +194,90 @@ class BacktestService:
         ) or record
         return record
 
+    def start_many(
+        self,
+        draft_ids: list[str],
+        *,
+        runner: str = "",
+        mode: str = "agent",
+    ) -> dict[str, Any]:
+        """Queue one run per draft under a shared batch id.
+
+        A draft that already has an active run is reported as skipped instead of
+        being silently re-batched, so the batch progress stays exact while the
+        older run keeps running and shows up in the draft/commit tables.
+        """
+        batch_id = str(uuid.uuid4())
+        runs: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for raw in draft_ids:
+            draft_id = str(raw or "").strip()
+            if not draft_id or draft_id in seen:
+                continue
+            seen.add(draft_id)
+            active = self.store.active_backtest_run(draft_id)
+            if active is not None:
+                skipped.append(
+                    {
+                        "draft_id": draft_id,
+                        "reason": f"已有回测在进行中（{active['id']}）",
+                    }
+                )
+                continue
+            try:
+                runs.append(
+                    self.start_run(draft_id, runner=runner, mode=mode, batch_id=batch_id)
+                )
+            except BacktestError as error:
+                skipped.append({"draft_id": draft_id, "reason": str(error)})
+        return {"batch_id": batch_id, "runs": runs, "skipped": skipped}
+
+    def batch_progress(self, batch_id: str) -> dict[str, Any]:
+        """Per-status progress plus the per-draft rows the workbench renders."""
+        counts = self.store.count_backtest_runs(batch_id)
+        runs = self.store.list_backtest_runs(batch_id=batch_id, limit=200)
+        backtests = self.store.backtests_for([run["draft_id"] for run in runs])
+        total = sum(counts.values())
+        succeeded = counts.get("succeeded", 0)
+        failed = counts.get("failed", 0)
+        cancelled = counts.get("cancelled", 0)
+        finished = succeeded + failed + cancelled
+        items = []
+        for run in runs:
+            record = backtests.get(run["draft_id"]) or {}
+            # A failed run may leave yesterday's backtest row behind; only show
+            # the verdict this run actually produced.
+            if record.get("run_id") and record.get("run_id") != run["id"]:
+                record = {}
+            items.append(
+                {
+                    "run_id": run["id"],
+                    "draft_id": run["draft_id"],
+                    "draft_title": run.get("draft_title") or "",
+                    "status": run["status"],
+                    "error_message": run.get("error_message", "") or "",
+                    "verdict": record.get("verdict", "") or "",
+                    "confidence": record.get("confidence"),
+                    "backtest_status": record.get("status", "") or "",
+                }
+            )
+        return {
+            "batch_id": batch_id,
+            "counts": counts,
+            "progress": {
+                "total": total,
+                "completed": succeeded,
+                "finished": finished,
+                "failed": failed,
+                "cancelled": cancelled,
+                "running": counts.get("running", 0) + counts.get("validating", 0),
+                "queued": counts.get("queued", 0),
+                "percent": round(finished * 100 / total) if total else 100,
+            },
+            "items": items,
+        }
+
     def get_run(self, run_id: str) -> dict[str, Any]:
         run = self.store.get_backtest_run(run_id)
         if run is None:
@@ -199,10 +292,11 @@ class BacktestService:
         limit: int = 50,
         offset: int = 0,
         member_id: str = "",
+        batch_id: str = "",
     ) -> dict[str, Any]:
         return {
             "items": self.store.list_backtest_runs(
-                draft_id, status, limit, offset, member_id
+                draft_id, status, limit, offset, member_id, batch_id
             ),
             "limit": limit,
             "offset": offset,

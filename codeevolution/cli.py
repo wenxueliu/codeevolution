@@ -389,6 +389,46 @@ def cmd_adr(args):
 
         if command == "backtest":
             mode = getattr(args, "mode", "agent") or "agent"
+            batch_ids = [
+                item.strip()
+                for item in str(getattr(args, "drafts", "") or "").split(",")
+                if item.strip()
+            ]
+            if batch_ids:
+                from .adr.backtest import BacktestError, BacktestService
+
+                backtests = BacktestService(service)
+                try:
+                    batch = backtests.start_many(batch_ids, runner=getattr(args, "runner", "") or "")
+                except BacktestError as error:
+                    _fail(str(error), 2)
+                if mode == "prompt":
+                    # The legacy one-shot call has no queue; run it per draft.
+                    for draft_id in batch_ids:
+                        try:
+                            backtests.adr.backtest(draft_id, force=args.force)
+                        except Exception as error:  # noqa: BLE001 - report, keep going
+                            print(f"{draft_id}: error: {error}", file=sys.stderr)
+                elif not getattr(args, "detach", False):
+                    for run in batch["runs"]:
+                        backtests.run(run["id"])
+                progress = backtests.batch_progress(batch["batch_id"])
+                if args.json:
+                    _print_json({"batch": {**batch, "progress": progress["progress"]}})
+                else:
+                    print(f"batch={batch['batch_id']} runs={len(batch['runs'])}")
+                    for item in progress["items"]:
+                        print(f"- {item['draft_id']} status={item['status']}")
+                    for skip in batch["skipped"]:
+                        print(f"- {skip['draft_id']} skipped: {skip['reason']}")
+                    summary = progress["progress"]
+                    print(
+                        f"progress={summary['finished']}/{summary['total']}"
+                        f" failed={summary['failed']} cancelled={summary['cancelled']}"
+                    )
+                return
+            if not args.draft_id:
+                _fail("draft_id or --drafts is required", 2)
             if mode == "prompt":
                 result = service.backtest(args.draft_id, force=args.force)
                 if args.json:
@@ -2090,7 +2130,12 @@ def main():
         sub.set_defaults(handler=cmd_adr)
 
     backtest = adr_sub.add_parser("backtest", help="Backtest a draft against the current checkout")
-    backtest.add_argument("draft_id")
+    backtest.add_argument("draft_id", nargs="?", default="", help="Draft id (omit when using --drafts)")
+    backtest.add_argument(
+        "--drafts",
+        default="",
+        help="Comma-separated draft ids to backtest as one batch",
+    )
     backtest.add_argument("--force", action="store_true")
     backtest.add_argument(
         "--mode",

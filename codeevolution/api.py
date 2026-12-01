@@ -248,6 +248,12 @@ class AdrBacktestRunRequest(BaseModel):
     mode: str = Field(default="agent", pattern="^(agent|prompt)$")
 
 
+class AdrBacktestBatchRequest(BaseModel):
+    draft_ids: list[str] = Field(min_length=1, max_length=200)
+    runner: str = Field(default="", max_length=40)
+    mode: str = Field(default="agent", pattern="^(agent|prompt)$")
+
+
 class AdrAgentSettingsRequest(BaseModel):
     runner: str | None = Field(default=None, pattern="^(dsh|claude|codex|custom)$")
     command: str | None = Field(default=None, max_length=4000)
@@ -764,6 +770,18 @@ class _InlineBacktestScheduler:
 
     def submit(self, run_id):
         return self.service.run(run_id)
+
+
+def _submit_adr_backtest_run(service, run: dict) -> None:
+    """Hand a queued run to the worker pool (inline when a test scheduler is injected)."""
+    if run.get("status") != "queued":
+        return
+    scheduler = get_backtest_scheduler()
+    submit = getattr(scheduler, "submit", None)
+    if callable(submit):
+        submit(run["id"])
+    else:  # injected test schedulers may not implement backtests
+        service.run(run["id"])
 
 
 def get_backtest_scheduler():
@@ -2425,14 +2443,29 @@ def create_adr_backtest_run(request: AdrBacktestRunRequest):
         run = service.start_run(request.draft_id, runner=request.runner, mode=request.mode)
     except BacktestError as error:
         raise HTTPException(error.status, str(error)) from error
-    if run["status"] == "queued":
-        scheduler = get_backtest_scheduler()
-        submit = getattr(scheduler, "submit", None)
-        if callable(submit):
-            submit(run["id"])
-        else:  # injected test schedulers may not implement backtests
-            service.run(run["id"])
+    _submit_adr_backtest_run(service, run)
     return {"run": run}
+
+
+@app.post("/api/adr/backtest-runs/batch", status_code=202)
+def create_adr_backtest_batch(request: AdrBacktestBatchRequest):
+    from .adr.backtest import BacktestError
+
+    service = get_backtest_service()
+    try:
+        batch = service.start_many(
+            request.draft_ids, runner=request.runner, mode=request.mode
+        )
+    except BacktestError as error:
+        raise HTTPException(error.status, str(error)) from error
+    for run in batch["runs"]:
+        _submit_adr_backtest_run(service, run)
+    return batch
+
+
+@app.get("/api/adr/backtest-runs/batches/{batch_id}")
+def get_adr_backtest_batch(batch_id: str):
+    return get_backtest_service().batch_progress(batch_id)
 
 
 @app.get("/api/adr/backtest-runs")
@@ -2441,6 +2474,7 @@ def list_adr_backtest_runs(
     status: str = Query("", max_length=120),
     snapshot_id: str = Query("", max_length=200),
     member_id: str = Query("", max_length=200),
+    batch_id: str = Query("", max_length=200),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
@@ -2448,7 +2482,12 @@ def list_adr_backtest_runs(
     if not mid and snapshot_id:
         mid = _adr_member_id(snapshot_id, "")
     return get_backtest_service().list_runs(
-        draft_id=draft_id, status=status, limit=limit, offset=offset, member_id=mid
+        draft_id=draft_id,
+        status=status,
+        limit=limit,
+        offset=offset,
+        member_id=mid,
+        batch_id=batch_id,
     )
 
 

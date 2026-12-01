@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS adr_backtest_runs (
     report_path TEXT NOT NULL DEFAULT '',
     result_digest TEXT NOT NULL DEFAULT '',
     backtest_id TEXT NOT NULL DEFAULT '',
+    batch_id TEXT NOT NULL DEFAULT '',
     error_message TEXT NOT NULL DEFAULT '',
     exit_code INTEGER,
     duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -334,6 +335,21 @@ class AdrStore:
                     self._connection.execute(
                         f"ALTER TABLE adr_backtests ADD COLUMN {column} {definition}"
                     )
+        run_columns = {
+            row["name"]
+            for row in self._connection.execute("PRAGMA table_info(adr_backtest_runs)")
+        }
+        if "batch_id" not in run_columns:
+            with self._connection:
+                self._connection.execute(
+                    "ALTER TABLE adr_backtest_runs ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''"
+                )
+        # The batch index needs the column first, so it cannot live in _SCHEMA.
+        with self._connection:
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_adr_backtest_runs_batch "
+                "ON adr_backtest_runs(batch_id, created_at)"
+            )
 
     def close(self) -> None:
         self._connection.close()
@@ -1199,9 +1215,9 @@ class AdrStore:
                 """INSERT INTO adr_backtest_runs
                    (id, draft_id, member_id, status, mode, runner, command, repo_root,
                     workspace, task_path, result_path, log_path, report_path, result_digest,
-                    backtest_id, error_message, exit_code, duration_ms, tool_calls,
+                    backtest_id, batch_id, error_message, exit_code, duration_ms, tool_calls,
                     cancel_requested, started_at, finished_at, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     run_id,
                     record["draft_id"],
@@ -1218,6 +1234,7 @@ class AdrStore:
                     record.get("report_path", ""),
                     record.get("result_digest", ""),
                     record.get("backtest_id", ""),
+                    record.get("batch_id", ""),
                     record.get("error_message", ""),
                     record.get("exit_code"),
                     int(record.get("duration_ms") or 0),
@@ -1289,6 +1306,7 @@ class AdrStore:
         limit: int = 50,
         offset: int = 0,
         member_id: str = "",
+        batch_id: str = "",
     ) -> list[dict[str, Any]]:
         """Runs newest-first, joined with the draft title/source for listings.
 
@@ -1303,6 +1321,9 @@ class AdrStore:
         if member_id:
             clauses.append("r.member_id=?")
             params.append(member_id)
+        if batch_id:
+            clauses.append("r.batch_id=?")
+            params.append(batch_id)
         statuses = _split_statuses(status)
         if statuses:
             clauses.append(f"r.status IN ({','.join('?' for _ in statuses)})")
@@ -1317,6 +1338,16 @@ class AdrStore:
             (*params, max(1, min(int(limit), 200)), max(0, int(offset))),
         ).fetchall()
         return [dict(row) for row in rows]
+
+    @_synchronized
+    def count_backtest_runs(self, batch_id: str) -> dict[str, int]:
+        """Per-status totals for one batch, in SQL so paging cannot skew progress."""
+        rows = self._connection.execute(
+            """SELECT status, COUNT(*) AS count FROM adr_backtest_runs
+               WHERE batch_id=? GROUP BY status""",
+            (batch_id,),
+        ).fetchall()
+        return {row["status"]: int(row["count"]) for row in rows}
 
     @_synchronized
     def queued_backtest_runs(self, limit: int = 50) -> list[dict[str, Any]]:

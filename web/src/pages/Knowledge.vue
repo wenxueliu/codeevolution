@@ -256,6 +256,34 @@
         <template v-else-if="activeSection === 'adr'">
           <section class="adr-workbench" :class="{ 'has-detail': detailOpen }" data-testid="adr-workbench">
             <div class="adr-main">
+            <section v-if="adrBatchBacktest" class="adr-card adr-batch-backtest" data-testid="adr-batch-backtest-progress">
+              <div class="adr-card-heading">
+                <div>
+                  <h3>{{ t('批量回测进度') }}</h3>
+                  <p>{{ t('已完成 {finished}/{total}（{percent}%）· 失败 {failed} · 已取消 {cancelled}', adrBatchBacktestCounts) }}</p>
+                </div>
+                <div class="adr-card-actions">
+                  <button v-if="adrBatchBacktestActive" class="secondary sm" type="button" :disabled="adrBatchBacktestCancelling" data-testid="adr-batch-backtest-cancel" @click="cancelAdrBatchBacktest">{{ adrBatchBacktestCancelling ? t('取消中...') : t('取消全部') }}</button>
+                  <button v-else class="secondary sm" type="button" data-testid="adr-batch-backtest-close" @click="dismissAdrBatchBacktest">{{ t('关闭') }}</button>
+                </div>
+              </div>
+              <div class="llm-progress-track"><span :style="{ width: `${adrBatchBacktestCounts.percent}%` }"></span></div>
+              <p class="prompt-hint">{{ t('排队 {queued} · 回测中 {running} · 成功 {succeeded} · 失败 {failed} · 已取消 {cancelled}', adrBatchBacktestCounts) }}</p>
+              <p v-if="adrBatchBacktest.skipped.length" class="prompt-hint" data-testid="adr-batch-backtest-skipped">{{ t('已跳过 {count} 个草稿：{reasons}', { count: adrBatchBacktest.skipped.length, reasons: adrBatchBacktestSkipReasons }) }}</p>
+              <div v-if="adrBatchBacktest.items.length" class="table-wrap">
+                <table data-testid="adr-batch-backtest-table">
+                  <thead><tr><th>{{ t('草稿') }}</th><th>{{ t('状态') }}</th><th>{{ t('回测结论') }}</th><th>{{ t('置信度') }}</th></tr></thead>
+                  <tbody>
+                    <tr v-for="item in adrBatchBacktest.items" :key="item.run_id">
+                      <td>{{ item.draft_title || item.draft_id }}</td>
+                      <td><span class="adr-backtest-summary" :class="adrBatchBacktestItemTone(item)">{{ adrBatchBacktestItemStatus(item) }}</span></td>
+                      <td>{{ item.verdict ? adrBacktestVerdictText(item.verdict) : '-' }}</td>
+                      <td>{{ adrBacktestHasConfidence(item) ? `${adrBacktestConfidencePercent(item)}%` : '-' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
             <section class="adr-card" data-testid="adr-generate">
               <div class="adr-card-heading">
                 <div>
@@ -287,6 +315,7 @@
                     <span class="adr-commit-summary">{{ t('本页候选 {candidates} / 共 {total} 个提交', { candidates: adrCommitCandidateCount, total: adrCommitsTotalAll }) }}<template v-if="adrCommitsScanned"> · {{ t('已分诊 {scanned}', { scanned: adrCommitsScanned }) }}</template></span>
                     <button class="secondary sm" type="button" :disabled="!adrPendingTotal || adrCommitsLoading" data-testid="adr-select-all-pending" @click="selectAllPendingCommits">{{ t('全选待生成（{count}）', { count: adrPendingTotal }) }}</button>
                     <button class="primary sm" type="button" :disabled="!adrSelectedCommitShas.length || adrBatchSubmitting || adrBatchActive || adrActiveGeneration || adrSubmitting" data-testid="adr-batch-generate" @click="submitAdrBatchGeneration">{{ adrBatchSubmitting ? t('提交中...') : t('生成选中（{count}）', { count: adrSelectedCommitShas.length }) }}</button>
+                    <button class="secondary sm" type="button" :disabled="!adrBacktestableCommits.length || adrBatchBacktestStarting || adrBatchBacktestActive || adrCommitsLoading" data-testid="adr-batch-backtest" @click="submitAdrBatchBacktest('commit')">{{ adrBatchBacktestStarting ? t('提交中...') : t('批量回测（{count}）', { count: adrBacktestableCommits.length }) }}</button>
                   </div>
                   <p v-if="adrCommitSelectionNote" class="prompt-hint" data-testid="adr-commit-selection-note">{{ adrCommitSelectionNote }}</p>
                   <div class="adr-commit-progress" data-testid="adr-commit-progress">
@@ -522,7 +551,10 @@
                   <h3>{{ t('其他来源草稿') }}</h3>
                   <p>{{ t('来自文件、一句话与历史生成的草稿；提交来源的草稿直接在提交表格的操作列查看、编辑与导出。') }}</p>
                 </div>
-                <button class="secondary sm" :disabled="adrDraftsLoading" @click="loadAdrDrafts">{{ adrDraftsLoading ? t('加载中...') : t('刷新') }}</button>
+                <div class="adr-card-actions">
+                  <button class="secondary sm" type="button" :disabled="!adrSelectedBacktestDrafts.length || adrBatchBacktestStarting || adrBatchBacktestActive" data-testid="adr-draft-batch-backtest" @click="submitAdrBatchBacktest('draft')">{{ adrBatchBacktestStarting ? t('提交中...') : t('批量回测（{count}）', { count: adrSelectedBacktestDrafts.length }) }}</button>
+                  <button class="secondary sm" :disabled="adrDraftsLoading" @click="loadAdrDrafts">{{ adrDraftsLoading ? t('加载中...') : t('刷新') }}</button>
+                </div>
               </div>
               <p v-if="adrDraftsError" class="explanation-error">{{ adrDraftsError }}</p>
               <div v-if="adrBacktestNotice && adrBacktestNotice.source === 'draft'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-draft-backtest-notice">
@@ -535,9 +567,12 @@
               </div>
               <div v-if="adrOtherDrafts.length" class="table-wrap">
                 <table data-testid="adr-other-drafts-table">
-                  <thead><tr><th>{{ t('标题') }}</th><th>{{ t('状态') }}</th><th>{{ t('来源') }}</th><th>{{ t('生成时间') }}</th><th>{{ t('回测结论') }}</th><th>{{ t('置信度') }}</th><th>{{ t('审批') }}</th><th>{{ t('操作') }}</th></tr></thead>
+                  <thead><tr><th class="adr-select-cell"><input type="checkbox" :checked="adrAllBacktestableDraftsSelected" :disabled="!adrBacktestableDrafts.length" data-testid="adr-select-all-drafts" @change="toggleAllBacktestableDrafts" /></th><th>{{ t('标题') }}</th><th>{{ t('状态') }}</th><th>{{ t('来源') }}</th><th>{{ t('生成时间') }}</th><th>{{ t('回测结论') }}</th><th>{{ t('置信度') }}</th><th>{{ t('审批') }}</th><th>{{ t('操作') }}</th></tr></thead>
                   <tbody>
                     <tr v-for="draft in adrOtherDrafts" :key="draft.id" :class="{ selected: adrDetail?.draft?.id === draft.id }">
+                      <td class="adr-select-cell">
+                        <input v-model="adrSelectedDraftIds" type="checkbox" :value="draft.id" :disabled="!adrDraftBacktestable(draft)" :data-testid="`adr-draft-select-${draft.id}`" />
+                      </td>
                       <td>
                         <b>{{ draft.title || draft.slug || draft.id }}</b>
                         <small v-if="draft.revision > 1" class="adr-version">{{ t('版本 v{revision}', { revision: draft.revision }) }}</small>
@@ -1365,6 +1400,8 @@ export default {
       adrAgentElapsed: 0, adrAgentPollTimer: null, adrAgentRequestInFlight: false, adrAgentCancelling: false,
       adrAgentSettings: null, adrAgentSettingsSaving: false, adrAgentSettingsError: '', adrAgentSettingsNotice: '',
       adrAgentSettingsForm: { runner: 'dsh', command: '', timeout_seconds: 600, fallback_to_prompt: true, write_report: true, native_tools: true },
+      adrBatchBacktest: null, adrBatchBacktestStarting: false, adrBatchBacktestPollTimer: null,
+      adrBatchBacktestRequestInFlight: false, adrBatchBacktestCancelling: false, adrSelectedDraftIds: [],
       adrReviewRating: null, adrReviewComment: '', adrReviewReviewer: '', adrReviewing: false, adrReviewError: '', adrReviewNotice: '',
       adrEditing: false, adrEditMarkdown: '', adrEditTitle: '', adrEditEditor: '', adrEditNote: '',
       adrEditSaving: false, adrEditError: '', adrRevisionPreview: null,
@@ -1698,6 +1735,44 @@ export default {
       const shas = this.adrCandidateShas
       return shas.length > 0 && shas.every(sha => this.adrSelectedCommitShas.includes(sha))
     },
+    adrBacktestableCommits() {
+      // Selection is shared with batch generation; only drafts that can be
+      // re-validated (generated/backtested) count towards a backtest batch.
+      return this.adrSelectedCommitShas
+        .map(sha => (this.adrCommits || []).find(item => item.sha === sha))
+        .filter(commit => Boolean(commit) && this.adrCommitCanBacktest(commit))
+    },
+    adrBacktestableDrafts() {
+      return this.adrOtherDrafts.filter(draft => this.adrDraftBacktestable(draft))
+    },
+    adrSelectedBacktestDrafts() {
+      return this.adrBacktestableDrafts.filter(draft => this.adrSelectedDraftIds.includes(draft.id))
+    },
+    adrAllBacktestableDraftsSelected() {
+      const drafts = this.adrBacktestableDrafts
+      return drafts.length > 0 && drafts.every(draft => this.adrSelectedDraftIds.includes(draft.id))
+    },
+    adrBatchBacktestActive() {
+      return (this.adrBatchBacktest?.items || []).some(item =>
+        ['queued', 'running', 'validating'].includes(item.status))
+    },
+    adrBatchBacktestCounts() {
+      const counts = this.adrBatchBacktest?.counts || {}
+      const progress = this.adrBatchBacktest?.progress || {}
+      return {
+        total: Number(progress.total || 0),
+        queued: Number(counts.queued || 0),
+        running: Number(counts.running || 0) + Number(counts.validating || 0),
+        succeeded: Number(counts.succeeded || 0),
+        failed: Number(counts.failed || 0),
+        cancelled: Number(counts.cancelled || 0),
+        finished: Number(progress.finished || 0),
+        percent: Number(progress.percent || 0),
+      }
+    },
+    adrBatchBacktestSkipReasons() {
+      return (this.adrBatchBacktest?.skipped || []).map(item => item.reason).join('；')
+    },
     adrOtherDrafts() {
       return (this.adrDrafts || []).filter(draft => (draft.source_kind || '') !== 'commit')
     },
@@ -1782,6 +1857,8 @@ export default {
         this.adrScanRunning = false; this.adrSelectedCommitShas = []; this.adrGeneratingSha = ''
         this.adrDrafts = []; this.adrDraftsError = ''; this.adrDetail = null; this.adrDetailError = ''
         this.adrBacktestingId = ''; this.adrBacktestError = ''; this.adrBacktestNotice = null
+        this.clearAdrBatchBacktestPoll(); this.adrBatchBacktest = null; this.adrBatchBacktestStarting = false
+        this.adrBatchBacktestRequestInFlight = false; this.adrBatchBacktestCancelling = false; this.adrSelectedDraftIds = []
         this.clearAdrAgentPoll()
         this.adrAgentRun = null; this.adrAgentStartingDraftId = ''; this.adrAgentSource = ''; this.adrAgentDraftId = ''
         this.adrAgentStartedAt = 0; this.adrAgentElapsed = 0; this.adrAgentRequestInFlight = false; this.adrAgentCancelling = false
@@ -1819,6 +1896,7 @@ export default {
     this.clearAdrBatchPoll()
     this.clearAdrCommitPoll()
     this.clearAdrAgentPoll()
+    this.clearAdrBatchBacktestPoll()
     for (const timer of Object.values(this.explanationPollTimers)) clearTimeout(timer)
   },
   methods: {
@@ -2360,6 +2438,162 @@ export default {
     deleteAdrCommit(commit) {
       if (!commit?.draft_id) return
       return this.deleteAdrDraft({ id: commit.draft_id, title: commit.draft_title })
+    },
+    adrBacktestIsActive(draft) {
+      const ids = [this.adrBacktestingId, this.adrAgentBacktestingId].filter(Boolean)
+      return ids.includes(draft?.id)
+    },
+    adrDraftBacktestable(draft) {
+      if (!draft?.id || draft.exported_path) return false
+      // Mirrors the per-row button: an approved/rejected draft cannot be re-tested.
+      if (['approved', 'rejected'].includes(draft.review_status)) return false
+      return !this.adrBacktestIsActive(draft)
+    },
+    toggleAllBacktestableDrafts(event) {
+      const checked = Boolean(event?.target?.checked)
+      const ids = this.adrBacktestableDrafts.map(draft => draft.id)
+      if (checked) {
+        this.adrSelectedDraftIds = [...new Set([...this.adrSelectedDraftIds, ...ids])]
+        return
+      }
+      const selected = new Set(ids)
+      this.adrSelectedDraftIds = this.adrSelectedDraftIds.filter(id => !selected.has(id))
+    },
+    adrBatchBacktestItemStatus(item) {
+      if (item?.verdict) return this.adrBacktestVerdictText(item.verdict)
+      const labels = {
+        queued: '排队中', running: '回测中', validating: '校验中',
+        succeeded: '成功', failed: '回测失败', cancelled: '已取消',
+      }
+      return this.t(labels[item?.status] || '') || (item?.status || '-')
+    },
+    adrBatchBacktestItemTone(item) {
+      if (item?.verdict) return this.adrBacktestVerdictKey(item.verdict)
+      if (['failed', 'cancelled'].includes(item?.status)) return 'contradicted'
+      return 'unknown'
+    },
+    async submitAdrBatchBacktest(scope = 'commit') {
+      if (this.adrBatchBacktestStarting || this.adrBatchBacktestActive) return
+      const draftIds = scope === 'draft'
+        ? this.adrSelectedBacktestDrafts.map(draft => draft.id)
+        : this.adrBacktestableCommits.map(commit => commit.draft_id)
+      const unique = [...new Set(draftIds.filter(Boolean))]
+      this.adrBacktestError = ''
+      if (!unique.length) {
+        this.adrBacktestNotice = {
+          source: scope, draftId: '', tone: 'info',
+          text: this.t('没有可回测的草稿。'),
+        }
+        return
+      }
+      this.adrBatchBacktestStarting = true
+      this.clearAdrBatchBacktestPoll()
+      this.adrBacktestNotice = null
+      try {
+        const data = await this.$api.request('/api/adr/backtest-runs/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draft_ids: unique }),
+        })
+        const runs = data?.runs || []
+        this.adrBatchBacktest = {
+          batchId: data?.batch_id || '',
+          scope,
+          skipped: data?.skipped || [],
+          counts: {},
+          progress: { total: runs.length, finished: 0, percent: 0 },
+          items: runs.map(run => ({
+            run_id: run.id, draft_id: run.draft_id, draft_title: run.draft_title || '',
+            status: run.status, verdict: '', confidence: null, error_message: '',
+          })),
+        }
+        if (!runs.length) {
+          this.adrBacktestNotice = {
+            source: scope, draftId: '', tone: 'warn',
+            text: this.t('没有可回测的草稿。'),
+          }
+          return
+        }
+        await this.pollAdrBatchBacktest()
+        if (this.adrBatchBacktestActive) this.scheduleAdrBatchBacktestPoll()
+      } catch (err) {
+        this.adrBacktestError = this.adrErrorMessage(err, '批量回测失败')
+        this.adrBacktestNotice = {
+          source: scope, draftId: '', tone: 'error',
+          text: this.t('批量回测失败：{message}', { message: this.adrBacktestError }),
+        }
+      } finally {
+        this.adrBatchBacktestStarting = false
+      }
+    },
+    scheduleAdrBatchBacktestPoll(delay = 2000) {
+      this.clearAdrBatchBacktestPoll()
+      this.adrBatchBacktestPollTimer = setTimeout(() => {
+        this.adrBatchBacktestPollTimer = null
+        this.pollAdrBatchBacktest().then(() => {
+          if (this.adrBatchBacktestActive) this.scheduleAdrBatchBacktestPoll()
+        })
+      }, delay)
+    },
+    clearAdrBatchBacktestPoll() {
+      if (this.adrBatchBacktestPollTimer) clearTimeout(this.adrBatchBacktestPollTimer)
+      this.adrBatchBacktestPollTimer = null
+    },
+    async pollAdrBatchBacktest() {
+      const batchId = this.adrBatchBacktest?.batchId
+      if (!batchId || this.adrBatchBacktestRequestInFlight) return
+      this.adrBatchBacktestRequestInFlight = true
+      try {
+        const data = await this.$api.get(`/api/adr/backtest-runs/batches/${encodeURIComponent(batchId)}`)
+        this.adrBatchBacktest = {
+          ...this.adrBatchBacktest,
+          items: data?.items || [],
+          progress: data?.progress || this.adrBatchBacktest.progress,
+          counts: data?.counts || {},
+        }
+        if (!this.adrBatchBacktestActive) {
+          this.clearAdrBatchBacktestPoll()
+          const counts = this.adrBatchBacktestCounts
+          await Promise.all([this.loadAdrCommits(), this.loadAdrDrafts()])
+          this.adrBacktestNotice = {
+            source: this.adrBatchBacktest?.scope || 'commit',
+            draftId: '',
+            tone: counts.failed ? 'warn' : 'success',
+            text: this.t('批量回测完成：{finished}/{total} 完成 · 失败 {failed}', counts),
+          }
+        }
+      } catch (err) {
+        this.clearAdrBatchBacktestPoll()
+        this.adrBacktestError = this.adrErrorMessage(err, '读取回测状态失败')
+      } finally {
+        this.adrBatchBacktestRequestInFlight = false
+      }
+    },
+    async cancelAdrBatchBacktest() {
+      if (this.adrBatchBacktestCancelling) return
+      const runIds = (this.adrBatchBacktest?.items || [])
+        .filter(item => ['queued', 'running', 'validating'].includes(item.status))
+        .map(item => item.run_id)
+      if (!runIds.length) return
+      this.adrBatchBacktestCancelling = true
+      this.adrBacktestError = ''
+      try {
+        for (const runId of runIds) {
+          await this.$api.request(`/api/adr/backtest-runs/${encodeURIComponent(runId)}/cancel`, {
+            method: 'POST',
+          })
+        }
+        await this.pollAdrBatchBacktest()
+        if (this.adrBatchBacktestActive) this.scheduleAdrBatchBacktestPoll()
+      } catch (err) {
+        this.adrBacktestError = this.adrErrorMessage(err, '取消回测失败')
+      } finally {
+        this.adrBatchBacktestCancelling = false
+      }
+    },
+    dismissAdrBatchBacktest() {
+      this.clearAdrBatchBacktestPoll()
+      this.adrBatchBacktest = null
     },
     async submitAdrBatchGeneration() {
       if (!this.snapshotId || this.adrBatchSubmitting || this.adrBatchActive) return
@@ -4157,6 +4391,8 @@ td code { color: #666; word-break: break-all; }
 .adr-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .adr-card-heading h3 { margin: 0 0 4px; font-size: 14px; color: #333; }
 .adr-card-heading p { margin: 0; color: #888; font-size: 11px; line-height: 1.5; }
+.adr-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.adr-batch-backtest .llm-progress-track { margin: 10px 0 6px; }
 .adr-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; }
 .adr-tab { border: 1px solid #d9dce3; background: white; color: #555; border-radius: 14px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
 .adr-tab.active { border-color: #e94560; background: #fff0f2; color: #c82d48; font-weight: 600; }
@@ -4377,15 +4613,18 @@ tr.selected { background: #fff0f2; }
   .adr-row-actions { flex-wrap: wrap; }
   .adr-row-actions button { min-height: 32px; }
   .table-wrap > table[data-testid="adr-other-drafts-table"] { min-width: 0; table-layout: fixed; }
-  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(3),
   table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(4),
-  table[data-testid="adr-other-drafts-table"] > tbody > tr > td:nth-child(3),
-  table[data-testid="adr-other-drafts-table"] > tbody > tr > td:nth-child(4) { display: none; }
-  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(1) { width: 32%; }
-  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(2) { width: 14%; }
-  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(5) { width: 18%; }
-  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(6) { width: 14%; }
-  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(7) { width: 22%; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(5),
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(7),
+  table[data-testid="adr-other-drafts-table"] > tbody > tr > td:nth-child(4),
+  table[data-testid="adr-other-drafts-table"] > tbody > tr > td:nth-child(5),
+  table[data-testid="adr-other-drafts-table"] > tbody > tr > td:nth-child(7) { display: none; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(1) { width: 34px; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(2) { width: 34%; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(3) { width: 14%; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(6) { width: 18%; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(8) { width: 12%; }
+  table[data-testid="adr-other-drafts-table"] > thead > tr > th:nth-child(9) { width: 22%; }
   table[data-testid="adr-other-drafts-table"] th,
   table[data-testid="adr-other-drafts-table"] td { padding: 8px 6px; }
   .adr-markdown, .adr-debug pre { max-height: 300px; }

@@ -112,6 +112,8 @@ function mountKnowledge() {
   // again (a reload, another tab, or the CLI started the work).
   const resume = { generations: [], runs: [] }
   const commitState = { active: 0 }
+  // Batch backtest polls: each GET consumes one queued response.
+  const batchBacktest = { id: 'batch-bt-1', pollResponses: [], current: null }
 
   const commitListing = () => ({
     member_id: 'member-1', repo: '/repo', total: 4, total_all: 4, offset: 0, limit: 50,
@@ -184,6 +186,14 @@ function mountKnowledge() {
         return { generation: GENERATION, draft: drafts[0] }
       }
       if (path === '/api/adr/agent-settings') return agent.settings
+      if (path === `/api/adr/backtest-runs/batches/${batchBacktest.id}`) {
+        const step = batchBacktest.pollResponses.shift()
+        if (step) batchBacktest.current = step
+        return batchBacktest.current || {
+          batch_id: batchBacktest.id, counts: {},
+          progress: { total: 0, finished: 0, percent: 100 }, items: [],
+        }
+      }
       if (path.startsWith('/api/adr/backtest-runs/')) {
         const step = agent.pollResponses.shift() || {}
         return {
@@ -198,6 +208,16 @@ function mountKnowledge() {
     request: vi.fn(async (path, options = {}) => {
       const body = options.body ? JSON.parse(options.body) : null
       posted.push({ path, body, method: options.method || 'GET' })
+      if (path === '/api/adr/backtest-runs/batch') {
+        const runs = (body?.draft_ids || []).map((draftId, index) => ({
+          id: `btrun-${index}`, draft_id: draftId, status: 'queued',
+          mode: 'agent', batch_id: batchBacktest.id,
+        }))
+        return { batch_id: batchBacktest.id, runs, skipped: [] }
+      }
+      if (path.startsWith('/api/adr/backtest-runs/btrun-') && path.endsWith('/cancel')) {
+        return { run: { id: path.split('/')[4], status: 'cancelled', error_message: '已取消' } }
+      }
       if (path === '/api/adr/backtest-runs') {
         if (!agent.run || !['queued', 'running', 'validating'].includes(agent.run.status)) {
           agent.run = agentRunFixture({ draft_id: body?.draft_id || 'd1', mode: body?.mode || 'agent' })
@@ -285,7 +305,7 @@ function mountKnowledge() {
       },
     },
   })
-  return { wrapper, api, posted, agent, resume, commitState, drafts: () => drafts }
+  return { wrapper, api, posted, agent, resume, commitState, batchBacktest, drafts: () => drafts }
 }
 
 async function openWorkbench() {
@@ -686,6 +706,104 @@ describe('ADR workbench integration', () => {
     expect(wrapper.find('[data-testid="adr-draft-backtest-verdict-d1"]').text()).toBe('回测失败')
     expect(wrapper.find('[data-testid="adr-draft-backtest-confidence-d1"]').text()).toBe('-')
     wrapper.unmount()
+  })
+
+  it('batch backtests the selected commits and tracks the batch progress', async () => {
+    const { wrapper, posted, batchBacktest } = await openWorkbench()
+
+    // Nothing selected (or no draft behind the selection) means nothing to run.
+    expect(wrapper.find('[data-testid="adr-batch-backtest"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-testid="adr-commit-select-sha-generated"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="adr-batch-backtest"]').text()).toContain('批量回测（1）')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      batchBacktest.pollResponses.push({
+        counts: { queued: 0, running: 1 },
+        progress: { total: 1, finished: 0, percent: 0 },
+        items: [{ run_id: 'btrun-0', draft_id: 'd1', draft_title: '测试 ADR', status: 'running' }],
+      })
+      await wrapper.find('[data-testid="adr-batch-backtest"]').trigger('click')
+      await flushPromises()
+
+      const create = posted.find(item => item.path === '/api/adr/backtest-runs/batch')
+      expect(create.body).toMatchObject({ draft_ids: ['d1'] })
+
+      const card = wrapper.find('[data-testid="adr-batch-backtest-progress"]')
+      expect(card.exists()).toBe(true)
+      expect(card.text()).toContain('批量回测进度')
+      expect(card.text()).toContain('已完成 0/1（0%）')
+      expect(card.find('[data-testid="adr-batch-backtest-table"]').text()).toContain('回测中')
+      expect(card.find('[data-testid="adr-batch-backtest-cancel"]').exists()).toBe(true)
+
+      batchBacktest.pollResponses.push({
+        counts: { succeeded: 1 },
+        progress: { total: 1, finished: 1, percent: 100 },
+        items: [{
+          run_id: 'btrun-0', draft_id: 'd1', draft_title: '测试 ADR',
+          status: 'succeeded', verdict: 'partial', confidence: 0.66,
+        }],
+      })
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(card.text()).toContain('已完成 1/1（100%）')
+      expect(card.find('[data-testid="adr-batch-backtest-table"]').text()).toContain('部分一致')
+      expect(card.find('[data-testid="adr-batch-backtest-table"]').text()).toContain('66%')
+      expect(card.find('[data-testid="adr-batch-backtest-cancel"]').exists()).toBe(false)
+      expect(card.find('[data-testid="adr-batch-backtest-close"]').exists()).toBe(true)
+
+      // Closing the card keeps the results in the tables.
+      await card.find('[data-testid="adr-batch-backtest-close"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="adr-batch-backtest-progress"]').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
+  })
+
+  it('batch backtests the selected drafts and cancels the batch', async () => {
+    const { wrapper, posted, batchBacktest } = await openWorkbench()
+
+    expect(wrapper.find('[data-testid="adr-draft-batch-backtest"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-testid="adr-draft-select-d1"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="adr-draft-batch-backtest"]').text()).toContain('批量回测（1）')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      batchBacktest.pollResponses.push({
+        counts: { running: 1 },
+        progress: { total: 1, finished: 0, percent: 0 },
+        items: [{ run_id: 'btrun-0', draft_id: 'd1', draft_title: '测试 ADR', status: 'running' }],
+      })
+      await wrapper.find('[data-testid="adr-draft-batch-backtest"]').trigger('click')
+      await flushPromises()
+      expect(posted.find(item => item.path === '/api/adr/backtest-runs/batch').body)
+        .toMatchObject({ draft_ids: ['d1'] })
+
+      const card = wrapper.find('[data-testid="adr-batch-backtest-progress"]')
+      const cancel = card.find('[data-testid="adr-batch-backtest-cancel"]')
+      expect(cancel.exists()).toBe(true)
+
+      batchBacktest.pollResponses.push({
+        counts: { cancelled: 1 },
+        progress: { total: 1, finished: 1, percent: 100 },
+        items: [{ run_id: 'btrun-0', draft_id: 'd1', draft_title: '测试 ADR', status: 'cancelled' }],
+      })
+      await cancel.trigger('click')
+      await flushPromises()
+
+      expect(posted.some(item => item.path === '/api/adr/backtest-runs/btrun-0/cancel')).toBe(true)
+      expect(card.text()).toContain('已完成 1/1（100%）')
+      expect(card.find('[data-testid="adr-batch-backtest-table"]').text()).toContain('已取消')
+      expect(card.find('[data-testid="adr-batch-backtest-close"]').exists()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
   })
 
   it('lists only non-commit drafts in the other-source card', async () => {

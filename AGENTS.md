@@ -42,6 +42,7 @@ codeevolution adr gen --snapshot-id <id> --commits <sha1>,<sha2>
 codeevolution adr commits --snapshot-id <id> --scan --limit 50
 codeevolution adr template show --snapshot-id <id>
 codeevolution adr backtest <draft-id> [--mode agent|prompt]
+codeevolution adr backtest --drafts <id1>,<id2> [--detach]
 codeevolution adr backtest-runs list|show|logs|cancel <run-id>
 codeevolution adr agent context|read|search|git|graph --run-id <id>
 codeevolution adr agent write --run-id <id> --file result.json
@@ -162,6 +163,14 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
   （180s）、并发、失败回落提示词模式、是否写报告、是否使用原生读取工具均可配置。Web 提交表格的「回测」走异步
   run：显示「回测中...」、已耗时、取消与日志入口；无草稿时点击给出「先生成草稿」提示，
   失败/取消不再静默。
+- **批量回测**：提交表格勾选（「批量回测（N）」只统计已生成/待审批且已有草稿的提交）与
+  「其他来源草稿」勾选都调用 `POST /api/adr/backtest-runs/batch`（`draft_ids` ≤200，去重），
+  服务端为每个草稿创建同一 `batch_id` 的 `queued` run 并交给 worker 池，并发仍由
+  `max_concurrency` 控制；`GET /api/adr/backtest-runs/batches/{batch_id}` 返回
+  counts/progress/items（含每个 run 的 verdict 与 confidence），`GET /api/adr/backtest-runs?batch_id=`
+  可列出批次。已有活动 run 的草稿按 `skipped` 返回原因（不静默重复排队），已导出草稿同样跳过。
+  Web 显示「批量回测进度」卡片（排队/回测中/成功/失败/已取消、进度条、逐草稿结果、取消全部、
+  关闭），完成后自动刷新提交表与草稿表；CLI 为 `adr backtest --drafts <id1>,<id2>`。
 - **提示词回测（兼容）**：`adr backtest <draft-id> --mode prompt` 保留原来的一次性提示词
   调用（`POST /api/adr/drafts/{id}/backtest`），同样会同步 ADR 回测记录与报告；Agent runner
   不可用且配置 `fallback_to_prompt=true` 时自动回落到该模式（run 的 `mode=prompt`）。
