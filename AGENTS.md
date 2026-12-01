@@ -140,7 +140,10 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
   提示词按「服务 × 来源类型」版本化（commit/file/text/triage/backtest 五类）。模型调用报错
   （含以 JSON 返回的 provider 错误、缺少 `is_decision`/`verdict` 的响应）一律记为
   `failed`（可重试），只有模型明确返回 `is_decision: false` 才标记为已跳过；失败提交仍属于
-  「全选待生成」范围，可一键重试，避免把报错误判成「不构成架构决策」。
+  「全选待生成」范围，可一键重试，避免把报错误判成「不构成架构决策」。「全选待生成（N）」
+  返回当前筛选下的全部待生成提交（上限与提交表一致，20000 个提交），一次批量生成可全部入队；
+  超过上限时接口显式报错，不再静默截断。批量响应只返回生成摘要（id/状态/来源），
+  不带 diff 与提示词，避免大批量轮询传输整份提交内容。
 - **输出模板**：默认 MADR 4.0，可按服务覆盖；占位符包括 `{{frontmatter}}`、`{{title}}`、
   `{{context}}`、`{{drivers}}`、`{{options}}`、`{{outcome}}`、`{{consequences}}`、
   `{{confirmation}}`、`{{options_detail}}`、`{{evidence}}`，`{{title}}` 必填。

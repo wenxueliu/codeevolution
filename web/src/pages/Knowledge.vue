@@ -314,7 +314,7 @@
                     <label class="adr-check"><input v-model="adrForce" type="checkbox" data-testid="adr-commit-force" /> <span>{{ t('强制生成已跳过提交') }}</span></label>
                     <span class="adr-commit-summary">{{ t('本页候选 {candidates} / 共 {total} 个提交', { candidates: adrCommitCandidateCount, total: adrCommitsTotalAll }) }}<template v-if="adrCommitsScanned"> · {{ t('已分诊 {scanned}', { scanned: adrCommitsScanned }) }}</template></span>
                     <button class="secondary sm" type="button" :disabled="!adrPendingTotal || adrCommitsLoading" data-testid="adr-select-all-pending" @click="selectAllPendingCommits">{{ t('全选待生成（{count}）', { count: adrPendingTotal }) }}</button>
-                    <button class="primary sm" type="button" :disabled="!adrSelectedCommitShas.length || adrBatchSubmitting || adrBatchActive || adrActiveGeneration || adrSubmitting" data-testid="adr-batch-generate" @click="submitAdrBatchGeneration">{{ adrBatchSubmitting ? t('提交中...') : t('生成选中（{count}）', { count: adrSelectedCommitShas.length }) }}</button>
+                    <button class="primary sm" type="button" :disabled="!adrGeneratableCommitShas.length || adrBatchSubmitting || adrBatchActive || adrActiveGeneration || adrSubmitting" data-testid="adr-batch-generate" @click="submitAdrBatchGeneration">{{ adrBatchSubmitting ? t('提交中...') : t('生成选中（{count}）', { count: adrGeneratableCommitShas.length }) }}</button>
                     <button class="secondary sm" type="button" :disabled="!adrBacktestableCommits.length || adrBatchBacktestStarting || adrBatchBacktestActive || adrCommitsLoading" data-testid="adr-batch-backtest" @click="submitAdrBatchBacktest('commit')">{{ adrBatchBacktestStarting ? t('提交中...') : t('批量回测（{count}）', { count: adrBacktestableCommits.length }) }}</button>
                   </div>
                   <p v-if="adrCommitSelectionNote" class="prompt-hint" data-testid="adr-commit-selection-note">{{ adrCommitSelectionNote }}</p>
@@ -1593,6 +1593,12 @@ export default {
     },
     detailOpen() { return Boolean(this.adrDetail || this.adrDetailLoading || this.adrDetailError) },
     adrBatchActive() {
+      // Counts come from SQL and cover the whole batch; a long batch is not
+      // guaranteed to fit in the page of item summaries the API returns.
+      const progress = this.adrBatch?.progress
+      if (progress) {
+        return Number(progress.queued || 0) + Number(progress.running || 0) > 0
+      }
       return (this.adrBatch?.generations || []).some(item => ['queued', 'running'].includes(item.status))
     },
     // Queued/generating rows from the server's whole-history snapshot. When the
@@ -1734,6 +1740,18 @@ export default {
     adrAllCandidatesSelected() {
       const shas = this.adrCandidateShas
       return shas.length > 0 && shas.every(sha => this.adrSelectedCommitShas.includes(sha))
+    },
+    adrGeneratableCommitShas() {
+      // "Select all pending" spans the whole filtered history, not one page.
+      // Off-page rows are trusted (pending_shas only contains commits that
+      // still need generation); rows on the current page are re-checked against
+      // their live stage so a row selected for batch backtesting cannot be
+      // generated a second time.
+      const page = new Map((this.adrCommits || []).map(item => [item.sha, item]))
+      return this.adrSelectedCommitShas.filter(sha => {
+        const commit = page.get(sha)
+        return commit ? this.adrCommitCanGenerate(commit) : true
+      })
     },
     adrBacktestableCommits() {
       // Selection is shared with batch generation; only drafts that can be
@@ -2240,10 +2258,18 @@ export default {
       this.adrCommitCounts = data?.counts || {}
       this.adrCommitProgress = data?.progress || null
       this.adrCommitsLoadedFor = this.snapshotId
-      const selectable = new Set(
-        this.adrCommits.filter(item => item.candidate || this.adrForce).map(item => item.sha),
-      )
-      this.adrSelectedCommitShas = this.adrSelectedCommitShas.filter(sha => selectable.has(sha))
+      // Keep selections made through "select all pending", which spans pages;
+      // only rows visible in this page can be re-validated here. Off-page rows
+      // stay selected while the server still reports them as pending (or the
+      // user forces skipped rows), so a refresh/poll cannot silently shrink the
+      // batch back to one page.
+      const page = new Map(this.adrCommits.map(item => [item.sha, item]))
+      const pending = new Set(this.adrPendingShas)
+      this.adrSelectedCommitShas = this.adrSelectedCommitShas.filter(sha => {
+        const commit = page.get(sha)
+        if (commit) return this.adrCommitSelectable(commit)
+        return this.adrForce || pending.has(sha)
+      })
       this.syncAdrCommitPoll()
     },
     toggleAdrCommitOrder() {
@@ -2265,8 +2291,9 @@ export default {
       const next = Math.max(1, Math.min(Number(page) || 1, this.adrCommitPageCount))
       if (next === this.adrCommitPage) return undefined
       this.adrCommitOffset = (next - 1) * this.adrCommitPageSize
-      this.adrCommitSelectionNote = ''
-      this.adrSelectedCommitShas = []
+      // Keep the selection: "select all pending" spans pages, and paging is how
+      // the user verifies which rows will be queued. Filter/sort changes still
+      // reset it because they define a different selection scope.
       return this.loadAdrCommits()
     },
     resetAdrCommitPaging() {
@@ -2597,11 +2624,14 @@ export default {
     },
     async submitAdrBatchGeneration() {
       if (!this.snapshotId || this.adrBatchSubmitting || this.adrBatchActive) return
-      const commits = this.adrSelectedCommitShas.filter(sha => {
-        const commit = this.adrCommits.find(item => item.sha === sha)
-        return Boolean(commit && this.adrCommitSelectable(commit))
-      })
-      if (!commits.length) return
+      // Submit the whole selection, not just the rows on the current page: the
+      // selection may come from "select all pending" across the full history.
+      // The server re-validates each commit and records rule/model skips.
+      const commits = [...new Set(this.adrGeneratableCommitShas)]
+      if (!commits.length) {
+        this.adrCommitSelectionNote = this.t('没有可生成的提交。')
+        return
+      }
       this.adrError = ''
       this.adrBatchNote = ''
       this.adrSuccessNote = ''
@@ -2619,6 +2649,10 @@ export default {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ snapshot_id: this.snapshotId, commits, force: this.adrForce }),
         })
+        // The batch now owns the work; drop the selection so it cannot be
+        // submitted again (the same commit would queue a second generation).
+        this.adrSelectedCommitShas = []
+        this.adrCommitSelectionNote = ''
         this.adrBatchId = data?.batch_id || ''
         this.adrBatch = data || null
         if (!(data?.generations || []).length) {

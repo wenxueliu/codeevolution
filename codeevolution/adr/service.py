@@ -53,14 +53,18 @@ MAX_TEXT_CHARS = 20_000
 MAX_DRAFT_CHARS = 200_000
 MAX_HISTORY_CANDIDATES = 100
 MAX_COMMIT_PAGE = 100
-# One "generate all pending" batch may queue this many commits; larger
-# selections are truncated newest-first so the queue stays manageable.
-MAX_BATCH_COMMITS = 500
 # The commit table shows the whole history, so its status/progress needs every
 # commit's changed files.  That index is one ``git log`` per (repo, HEAD, range);
 # beyond this size the request asks the user to narrow the date range instead of
 # silently reporting a progress number that only covers part of the history.
 MAX_INDEXED_COMMITS = 20_000
+# "Select all pending" hands the UI one complete list, and one batch may queue
+# every commit in it.  Keep the ceiling equal to the table's own history limit:
+# a lower ceiling made the button select only the newest N commits while still
+# labelling itself "select all" (the old 500 cap dropped 385 of 885 silently).
+# The ceiling now only guards the API against unbounded payloads; requests above
+# it are rejected explicitly instead of being truncated.
+MAX_BATCH_COMMITS = MAX_INDEXED_COMMITS
 COMMIT_INDEX_TTL_SECONDS = 30
 TRIAGE_BATCH_SIZE = 12
 # Merge commits stay visible in the table (so the total matches git) but are
@@ -117,6 +121,39 @@ def _member_name(member: Any) -> str:
 
 def _digest(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+# Batch endpoints list every selected generation.  Returning the stored rows
+# would repeat each commit diff (tens of KB) and the rendered prompt on every
+# poll, so a 500-commit batch put ~12 MB on the wire every 1.5 s.  The batch
+# contract only needs identity/status fields; full rows stay on
+# ``GET /api/adr/generations/{id}``.
+_GENERATION_SUMMARY_FIELDS = (
+    "id",
+    "batch_id",
+    "member_id",
+    "source_kind",
+    "source_ref",
+    "status",
+    "stage",
+    "progress",
+    "skip_reason",
+    "error_message",
+    "draft_id",
+    "model",
+    "prompt_version",
+    "duration_ms",
+    "created_at",
+    "started_at",
+    "completed_at",
+)
+
+
+def _generation_summary(generation: dict[str, Any]) -> dict[str, Any]:
+    """Strip payloads and prompts from a generation for batch listings."""
+    return {
+        key: generation[key] for key in _GENERATION_SUMMARY_FIELDS if key in generation
+    }
 
 
 def _model_error_text(parsed: dict[str, Any]) -> str:
@@ -699,7 +736,9 @@ class AdrService:
         # Everything the table can select at once without paging, scoped to the
         # current filters: candidates that still need work. Already generated or
         # reviewed commits are excluded so "select all" cannot queue duplicates.
-        # Kept newest-first so a capped batch takes the newest commits.
+        # The list is complete (not capped at one batch) so the button label,
+        # the "select all" result and the submitted batch always agree; the
+        # commit table already refuses histories beyond MAX_INDEXED_COMMITS.
         pending_shas = [
             item["sha"]
             for item in items
@@ -718,9 +757,11 @@ class AdrService:
             "returned": len(page),
             "has_more": offset + len(page) < len(visible),
             "scanned": sum(1 for item in items if item["scanned"]),
-            "pending_shas": pending_shas[:MAX_BATCH_COMMITS],
+            "pending_shas": pending_shas,
             "pending_total": len(pending_shas),
-            "pending_truncated": len(pending_shas) > MAX_BATCH_COMMITS,
+            # Kept for API compatibility. Select-all is never truncated now; a
+            # client built against the old 500-cap contract still reads false.
+            "pending_truncated": False,
             "counts": counts,
             "stage": stage,
             "progress": {
@@ -985,9 +1026,19 @@ class AdrService:
     def batch_generate(
         self, member: Any, shas: list[str], *, force: bool = False
     ) -> dict[str, Any]:
-        commit_shas = [str(sha).strip() for sha in shas if str(sha).strip()][:MAX_BATCH_COMMITS]
+        # Preserve the caller's order while collapsing duplicates: a stale
+        # cross-page selection must not queue the same commit twice.
+        commit_shas = list(
+            dict.fromkeys(str(sha).strip() for sha in shas if str(sha).strip())
+        )
         if not commit_shas:
             raise AdrServiceError("at least one commit is required")
+        if len(commit_shas) > MAX_BATCH_COMMITS:
+            raise AdrServiceError(
+                f"单次批量生成最多 {MAX_BATCH_COMMITS} 个提交，本次收到 {len(commit_shas)} 个；"
+                "请按日期或状态缩小范围后分批提交",
+                status=400,
+            )
         batch_id = "batch-" + _digest(f"{_member_id(member)}:{time.time()}")[7:23]
         generations = [
             self.create_generation(
@@ -998,7 +1049,7 @@ class AdrService:
         return {
             "batch_id": batch_id,
             "total": len(generations),
-            "generations": generations,
+            "generations": [_generation_summary(item) for item in generations],
             "progress": self.batch_progress(batch_id)["progress"],
         }
 
@@ -1426,7 +1477,7 @@ class AdrService:
         return {
             "batch_id": batch_id,
             "total": len(generations),
-            "generations": generations,
+            "generations": [_generation_summary(item) for item in generations],
             "progress": self.batch_progress(batch_id)["progress"],
         }
 
@@ -1632,9 +1683,16 @@ class AdrService:
         ``failed``/``skipped`` are terminal too, so ``percent`` is the share of
         selected commits that no longer need work.
         """
-        # Counts come from SQL; the list is only a display page for the batch
-        # (batches are capped at 100 commits), so it can never skew progress.
-        generations = self.store.list_generations(batch_id=batch_id, limit=max_list_limit())
+        # Counts come from SQL so progress never depends on the display page.
+        # The item list keeps only summaries: a batch can now span the whole
+        # table, and full rows (commit diff + rendered prompt) made polling it
+        # needlessly heavy. ``max_list_limit`` still bounds the display page.
+        generations = [
+            _generation_summary(item)
+            for item in self.store.list_generations(
+                batch_id=batch_id, limit=max_list_limit()
+            )
+        ]
         counts = self.store.count_generations(batch_id)
         total = sum(counts.values())
         completed = counts.get("succeeded", 0)

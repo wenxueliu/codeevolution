@@ -340,6 +340,10 @@ def test_history_batch_groups_commits_and_reports_progress(tmp_path):
         assert progress["counts"].get("succeeded", 0) >= 1
         assert progress["counts"].get("skipped", 0) >= 1
         assert all(item["batch_id"] == batch["batch_id"] for item in progress["generations"])
+        # Batch listings are lightweight summaries; full traces stay on the
+        # per-generation endpoint so polling a large batch is not a diff dump.
+        assert all("source_payload" not in item for item in progress["generations"])
+        assert all("prompt_rendered" not in item for item in progress["generations"])
 
 
 def test_export_writes_madr_file_and_refreshes_index(tmp_path):
@@ -988,6 +992,76 @@ def test_pending_selection_excludes_generated_and_batch_progress_counts_skipped(
         # "finished" is every terminal row and matches the percentage.
         assert progress["finished"] == 1
         assert progress["percent"] == 100
+
+
+def test_select_all_pending_returns_the_complete_list(tmp_path, monkeypatch):
+    """Select-all must not be capped at one batch (it used to stop at 500).
+
+    The listing hands the UI ``pending_shas`` for the whole filtered history;
+    the commit table already refuses ranges above MAX_INDEXED_COMMITS, so the
+    list only needs the same ceiling, not a smaller per-batch one.
+    """
+    from codeevolution.adr import service as adr_service
+
+    repo, _store, service, _prompts, _client = _setup(tmp_path)
+    commits = [
+        {
+            "sha": f"{index:040x}",
+            "subject": f"feat: change {index}",
+            "author": "dev",
+            "committed_at": "2026-01-01T00:00:00+00:00",
+            "files": ["app/payments.py"],
+            "significant": True,
+            "is_merge": False,
+        }
+        for index in range(600)
+    ]
+    monkeypatch.setattr(adr_service.git_source, "count_commits", lambda *a, **k: len(commits))
+    monkeypatch.setattr(adr_service.git_source, "list_commits", lambda *a, **k: list(commits))
+    monkeypatch.setattr(adr_service.git_source, "head_commit", lambda *a, **k: "head-600")
+    member = SimpleNamespace(id="member-1", display_name="shop", registered_path=str(repo))
+
+    listing = service.list_commits(member)
+    assert listing["total_all"] == 600
+    assert listing["pending_total"] == 600
+    assert len(listing["pending_shas"]) == 600
+    assert listing["pending_truncated"] is False
+
+
+def test_batch_generation_queues_every_selected_commit(tmp_path, monkeypatch):
+    """The batch endpoint accepts more than one page and de-duplicates shas."""
+    _repo, _store, service, _prompts, client = _setup(tmp_path)
+    created = []
+
+    def fake_create(member, source, *, force=False, batch_id=""):
+        created.append(source["ref"])
+        return {
+            "id": f"generation-{len(created)}",
+            "batch_id": batch_id,
+            "source_kind": "commit",
+            "source_ref": source["ref"],
+            "status": "queued",
+            "model": "stub",
+            "prompt_version": 0,
+        }
+
+    monkeypatch.setattr(service, "create_generation", fake_create)
+    commits = [f"{index:040x}" for index in range(600)]
+    with client:
+        response = client.post(
+            "/api/adr/generations/batch",
+            json={"member_id": "member-1", "commits": commits + [commits[0]]},
+        )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["total"] == 600
+    assert len(body["generations"]) == 600
+    assert len(created) == 600
+    assert body["generations"][0]["batch_id"] == body["batch_id"]
+    # Batch payloads are summaries: the commit diff and prompt are not repeated
+    # for every row of a full-history batch.
+    assert "source_payload" not in body["generations"][0]
+    assert "prompt_rendered" not in body["generations"][0]
 
 
 def test_commit_table_filters_and_date_order(tmp_path):
