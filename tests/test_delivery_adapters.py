@@ -501,3 +501,48 @@ def test_rule_map_conflict_review_route_persists_status(monkeypatch):
         "status": "resolved",
         "note": "checked",
     }
+
+
+def test_rule_map_save_route_persists_payload(monkeypatch):
+    from codeevolution.application import rule_map_service
+
+    class Store:
+        def save_map(self, snapshot_id, payload):
+            assert snapshot_id == "snap-1"
+            assert payload["digest"] == "digest-1"
+            return {"digest": "digest-1", "saved_at": "now", "atom_count": 2}
+
+    monkeypatch.setattr(api, "get_rule_map_review_store", lambda: Store())
+    monkeypatch.setattr(api, "get_snapshot_query_service", lambda: object())
+    monkeypatch.setattr(api, "get_explanation_snapshot_store", lambda: object())
+    monkeypatch.setattr(
+        rule_map_service.RuleMapService, "build",
+        lambda self, snapshot_id: {"digest": "digest-1", "summary": {"rule_count": 2}},
+    )
+
+    payload = api.save_rule_map_snapshot(api.RuleMapSaveRequest(repository_snapshot_id="snap-1"))
+
+    assert payload["digest"] == "digest-1"
+    assert payload["atom_count"] == 2
+    assert payload["summary"] == {"rule_count": 2}
+
+
+def test_rule_map_merge_route_returns_suggestion(monkeypatch):
+    from codeevolution.application import rule_map_service
+
+    monkeypatch.setattr(api, "get_rule_map_review_store", lambda: object())
+    monkeypatch.setattr(api, "get_snapshot_query_service", lambda: object())
+    monkeypatch.setattr(api, "get_explanation_snapshot_store", lambda: object())
+    monkeypatch.setattr(
+        rule_map_service.RuleMapService, "merge_candidate",
+        lambda self, snapshot_id, candidate_id: {
+            "candidate_id": candidate_id, "merged_text": "merged", "source_atom_ids": ["a", "b"],
+        },
+    )
+
+    payload = api.merge_rule_map_candidate(
+        "candidate-1", api.RuleMapSaveRequest(repository_snapshot_id="snap-1")
+    )
+
+    assert payload["merged_text"] == "merged"
+    assert payload["source_atom_ids"] == ["a", "b"]

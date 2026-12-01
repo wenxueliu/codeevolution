@@ -350,3 +350,45 @@ def explain_public_interface(
         "business_description": str(data.get("business_description") or "").strip(),
         "business_rules": [item for item in rules if isinstance(item, dict)],
     }
+
+def merge_rule_pair(atom_a: dict, atom_b: dict) -> dict | None:
+    """Suggest one canonical rule from two near-duplicate atoms.
+
+    The model must cite both ``atom_id`` values; the caller rejects a response
+    that does not, so a merge can never silently drop provenance.
+    """
+    if not _get_llm_config():
+        return None
+    prompt = f"""Merge two near-duplicate business rules into one canonical rule.
+
+Rule A ({atom_a.get('atom_id')}):
+- text: {atom_a.get('text')}
+- type: {atom_a.get('rule_type')}
+- condition: {atom_a.get('condition') or '(none)'}
+- failure_mode: {atom_a.get('failure_mode') or '(none)'}
+
+Rule B ({atom_b.get('atom_id')}):
+- text: {atom_b.get('text')}
+- type: {atom_b.get('rule_type')}
+- condition: {atom_b.get('condition') or '(none)'}
+- failure_mode: {atom_b.get('failure_mode') or '(none)'}
+
+Return JSON only:
+{{
+  "merged_text": "One rule that preserves both meanings, or an empty string if they are not mergeable.",
+  "rule_type": "validation|authorization|workflow|calculation|consistency|contract|business",
+  "condition": "merged guard/condition, or empty.",
+  "failure_mode": "merged failure behavior, or empty.",
+  "source_atom_ids": ["{atom_a.get('atom_id')}", "{atom_b.get('atom_id')}"],
+  "rationale": "Why they are the same rule."
+}}
+
+Rules:
+1. Do not add facts that are absent from both rules.
+2. If they differ in meaning (e.g. opposite conditions), set merged_text to "" and explain.
+3. source_atom_ids must contain both input ids.
+4. Output valid JSON, no Markdown.
+
+JSON:"""
+    data = complete_json(prompt, max_tokens=700)
+    return data if isinstance(data, dict) else None

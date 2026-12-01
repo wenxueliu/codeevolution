@@ -39,6 +39,8 @@
             <option value="interface">{{ t('公开接口') }}</option>
           </select>
         </label>
+        <button type="button" class="secondary sm" :disabled="savingMap" @click="saveMap">{{ savingMap ? t('保存中...') : t('保存规则集') }}</button>
+        <span v-if="savedDigest" class="rule-saved">{{ t('已保存 {digest}', { digest: savedDigest.slice(0, 8) }) }}</span>
         <button type="button" class="secondary sm" :disabled="exporting" @click="exportMap">{{ t('导出规则地图') }}</button>
       </div>
 
@@ -154,6 +156,15 @@
                 <div><small>{{ t('规则 B') }}</small><p>{{ candidate.atom_b?.text }}</p></div>
               </div>
               <p class="quality-hint">{{ t('仅提示，不自动合并') }}</p>
+              <div class="quality-actions">
+                <button type="button" class="secondary sm" :disabled="mergingCandidates[candidate.candidate_id]" @click="mergeCandidate(candidate)">{{ mergingCandidates[candidate.candidate_id] ? t('合并中...') : t('生成合并建议') }}</button>
+              </div>
+              <div v-if="mergeResults[candidate.candidate_id]" class="merge-result">
+                <p v-if="mergeResults[candidate.candidate_id].merged_text"><b>{{ t('合并建议') }}</b> {{ mergeResults[candidate.candidate_id].merged_text }}</p>
+                <p v-else class="quality-detail">{{ t('不可合并（语义不同）') }}</p>
+                <small v-if="mergeResults[candidate.candidate_id].rationale">{{ mergeResults[candidate.candidate_id].rationale }}</small>
+              </div>
+              <p v-if="mergeErrors[candidate.candidate_id]" class="quality-detail">{{ mergeErrors[candidate.candidate_id] }}</p>
             </article>
           </div>
           <UiState v-else kind="empty" :title="t('暂无合并候选')" :message="t('当前规则集没有高相似度规则对')" />
@@ -189,7 +200,8 @@ export default {
       surfaceFilter: '',
       sharedOnly: false,
       exporting: false,
-      updatingConflicts: {},
+      updatingConflicts: {}, mergingCandidates: {}, mergeResults: {}, mergeErrors: {},
+      savingMap: false, savedDigest: '',
     }
   },
   computed: {
@@ -301,6 +313,42 @@ export default {
         resolved: this.t('已解决'),
       }[status] || status
     },
+    async saveMap() {
+      this.savingMap = true
+      this.error = ''
+      try {
+        const data = await this.$api.request('/api/rule-map/snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repository_snapshot_id: this.snapshotId }),
+        })
+        this.savedDigest = data.digest || ''
+      } catch (err) {
+        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('保存规则集失败')
+      } finally {
+        this.savingMap = false
+      }
+    },
+    async mergeCandidate(candidate) {
+      const id = candidate.candidate_id
+      this.mergingCandidates = { ...this.mergingCandidates, [id]: true }
+      this.mergeErrors = { ...this.mergeErrors, [id]: '' }
+      try {
+        const data = await this.$api.request(`/api/rule-map/merge-candidates/${encodeURIComponent(id)}/merge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repository_snapshot_id: this.snapshotId }),
+        })
+        this.mergeResults = { ...this.mergeResults, [id]: data }
+      } catch (err) {
+        this.mergeErrors = {
+          ...this.mergeErrors,
+          [id]: (err.body && (err.body.detail || err.body.message)) || err.message || this.t('合并失败'),
+        }
+      } finally {
+        this.mergingCandidates = { ...this.mergingCandidates, [id]: false }
+      }
+    },
     async updateConflict(conflict, status) {
       this.updatingConflicts = { ...this.updatingConflicts, [conflict.conflict_id]: true }
       try {
@@ -353,6 +401,7 @@ export default {
 .rule-search input { width: 100%; border: 1px solid #dfe3ea; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
 .rule-select select { border: 1px solid #dfe3ea; border-radius: 6px; padding: 6px 8px; font-size: 12px; background: #fff; }
 .rule-check { display: flex; align-items: center; gap: 5px; color: #4d5665; font-size: 12px; }
+.rule-saved { color: #1f7a3d; font-size: 11px; }
 .rule-columns { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
 .rule-groups { display: grid; gap: 4px; border: 1px solid #eef0f4; border-radius: 8px; padding: 8px; background: #fafbfd; }
 .rule-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 7px 9px; cursor: pointer; color: #4d5665; font-size: 12px; text-align: left; }
@@ -406,6 +455,9 @@ export default {
 .quality-pair code { color: #8a94a6; font-size: 11px; word-break: break-all; }
 .quality-detail { margin: 0; color: #8d2437; font-size: 12px; }
 .quality-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.merge-result { border: 1px dashed #dfe3ea; border-radius: 6px; padding: 8px; display: grid; gap: 4px; }
+.merge-result p { margin: 0; font-size: 13px; color: #252b36; }
+.merge-result small { color: #8a94a6; font-size: 11px; }
 @media (max-width: 900px) {
   .rule-columns { grid-template-columns: minmax(0, 1fr); }
   .rule-groups { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }

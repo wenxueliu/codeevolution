@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |------|------|
 | 文档版本 | 1.0（草案） |
-| 状态 | Phase 1 已实现；Phase 2 已实现（公开接口规则、合并候选、冲突检测与人工复核），规则集独立落库与 LLM 合并待办 |
+| 状态 | Phase 1–2 已实现（规则地图、公开接口规则、合并候选、冲突复核、规则集落库、LLM 合并建议） |
 | 日期 | 2026-11-28 |
 | 目标 | 从接口级业务规则自底向上聚合出分组规则、服务规则、跨服务规则，并保持完整证据链 |
 | 依赖能力 | #1 API 契约、#10 错误目录、#12 统一服务拓扑、#17 公开接口契约 |
@@ -403,7 +403,12 @@ CREATE TABLE cross_service_rules (
 ### 7.1 HTTP
 
 ```http
-GET /api/rule-map?snapshot_id=<id>
+GET  /api/rule-map?snapshot_id=<id>
+POST /api/rule-map/snapshot
+GET  /api/rule-map/saved?repository_snapshot_id=<id>
+GET  /api/rule-map/atoms?repository_snapshot_id=<id>
+POST /api/rule-map/merge-candidates/{candidate_id}/merge
+PATCH /api/rule-map/conflicts/{conflict_id}
 ```
 
 Phase 1 一次返回 interface / group / service / integration 四个投影，前端切换视图不再请求；
@@ -451,8 +456,10 @@ codeevolution rule-map --snapshot-id <id> --server http://127.0.0.1:8765
 - 左树：服务 → 分组 → 接口 → 规则；
 - 右侧：规则详情（原文、类型、条件、失败模式、证据源码、来源接口链）；
 - 顶部：覆盖率、共享规则数、冲突数；
-- 冲突面板：并排展示冲突双方，支持 `resolved / accepted`；
-- 跨服务页签：按调用边展示 contract/consistency/security/budget 规则与错配。
+- 页签：服务规则 / 公开接口规则 / 跨服务集成 / 质量检查；
+- 质量页：冲突并排展示并支持 `open / accepted / resolved`，合并候选可请求 LLM 合并建议；
+- 工具栏：保存规则集（digest + atoms 落库）、导出 JSON；
+- 跨服务页签：按集成契约展示 HTTP/RPC/消息/数据库/缓存目标。
 
 ---
 
@@ -475,8 +482,8 @@ codeevolution rule-map --snapshot-id <id> --server http://127.0.0.1:8765
 - [x] 规则地图 digest 稳定；
 - [x] 冲突人工确认（`open/accepted/resolved`）持久化，Web 质量页可操作；
 - [x] 公开接口规则页签与冲突/合并候选质量页签；
-- [ ] 规则原子与规则集独立落库（当前为只读投影 + 冲突状态落库）；
-- [ ] LLM 合并提示词（`source_atom_ids` 硬约束）。
+- [x] 规则原子与规则集落库（`rule_atoms` / `rule_map_sets`，digest 去重）；
+- [x] LLM 合并提示词（输出必须同时引用两个 `source_atom_ids`，否则拒绝）。
 
 ### Phase 3：服务级规则
 

@@ -164,6 +164,10 @@ class KnowledgeExtractionRequest(BaseModel):
     snapshot_id: str = Field(min_length=1, max_length=200)
 
 
+class RuleMapSaveRequest(BaseModel):
+    repository_snapshot_id: str = Field(min_length=1, max_length=200)
+
+
 class RuleConflictStatusRequest(BaseModel):
     repository_snapshot_id: str = Field(min_length=1, max_length=200)
     status: str = Field(pattern="^(open|accepted|resolved)$")
@@ -2006,6 +2010,65 @@ def get_rule_map(snapshot_id: str = Query(..., min_length=1)):
         raise HTTPException(404, "repository snapshot not found") from error
     except RuntimeError as error:
         raise HTTPException(424, str(error)) from error
+
+
+@app.post("/api/rule-map/snapshot")
+def save_rule_map_snapshot(request: RuleMapSaveRequest):
+    """Persist the current deterministic rule map (atoms + digest + payload)."""
+    from .application.rule_map_service import RuleMapService
+
+    store = get_rule_map_review_store()
+    try:
+        payload = RuleMapService(
+            get_snapshot_query_service(), get_explanation_snapshot_store(), store
+        ).build(request.repository_snapshot_id)
+        saved = store.save_map(request.repository_snapshot_id, payload)
+    except KeyError as error:
+        raise HTTPException(404, "repository snapshot not found") from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return {**saved, "summary": payload.get("summary") or {}}
+
+
+@app.get("/api/rule-map/saved")
+def get_saved_rule_map(repository_snapshot_id: str = Query(..., min_length=1)):
+    """Return the latest explicitly saved rule map for one snapshot."""
+    saved = get_rule_map_review_store().latest_map(repository_snapshot_id)
+    if saved is None:
+        raise HTTPException(404, "no saved rule map")
+    return {"repository_snapshot_id": repository_snapshot_id, **saved}
+
+
+@app.get("/api/rule-map/atoms")
+def list_rule_atoms(
+    repository_snapshot_id: str = Query(..., min_length=1),
+    surface: str = Query(""),
+):
+    """Return persisted rule atoms for auditing/diffing."""
+    return {
+        "repository_snapshot_id": repository_snapshot_id,
+        "atoms": get_rule_map_review_store().list_atoms(repository_snapshot_id, surface),
+    }
+
+
+@app.post("/api/rule-map/merge-candidates/{candidate_id}/merge")
+def merge_rule_map_candidate(candidate_id: str, request: RuleMapSaveRequest):
+    """Generate a canonical merge suggestion that cites both source atoms."""
+    from .application.rule_map_service import RuleMapService
+
+    service = RuleMapService(
+        get_snapshot_query_service(),
+        get_explanation_snapshot_store(),
+        get_rule_map_review_store(),
+    )
+    try:
+        return service.merge_candidate(request.repository_snapshot_id, candidate_id)
+    except KeyError as error:
+        raise HTTPException(404, "repository snapshot not found") from error
+    except RuntimeError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.patch("/api/rule-map/conflicts/{conflict_id}")

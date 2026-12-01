@@ -157,3 +157,53 @@ def test_rule_map_detects_numeric_conflicts_and_near_duplicate_candidates():
     assert {candidate["atom_a"]["text"], candidate["atom_b"]["text"]} == {
         "必须提供有效的 snapshot_id", "必须提供有效的snapshot_id",
     }
+
+
+def test_rule_map_merge_candidate_requires_both_source_ids(monkeypatch):
+    from codeevolution import llm
+
+    result = RuleMapService(_QualityQueries(), _QualityStore()).build("snap-1")
+    candidate = result["quality"]["merge_candidates"][0]
+    required = {candidate["atom_a"]["atom_id"], candidate["atom_b"]["atom_id"]}
+
+    monkeypatch.setattr(llm, "is_available", lambda: True)
+    monkeypatch.setattr(
+        llm,
+        "merge_rule_pair",
+        lambda a, b: {
+            "merged_text": "必须提供有效的 snapshot_id",
+            "rule_type": "validation",
+            "source_atom_ids": sorted(required),
+            "rationale": "wording only",
+        },
+    )
+
+    merged = RuleMapService(_QualityQueries(), _QualityStore()).merge_candidate(
+        "snap-1", candidate["candidate_id"]
+    )
+
+    assert merged["merged_text"] == "必须提供有效的 snapshot_id"
+    assert merged["source_atom_ids"] == sorted(required)
+
+
+def test_rule_map_merge_candidate_rejects_missing_provenance(monkeypatch):
+    from codeevolution import llm
+
+    candidate = RuleMapService(_QualityQueries(), _QualityStore()).build("snap-1")[
+        "quality"
+    ]["merge_candidates"][0]
+    monkeypatch.setattr(llm, "is_available", lambda: True)
+    monkeypatch.setattr(
+        llm,
+        "merge_rule_pair",
+        lambda a, b: {"merged_text": "x", "source_atom_ids": [candidate["atom_a"]["atom_id"]]},
+    )
+
+    try:
+        RuleMapService(_QualityQueries(), _QualityStore()).merge_candidate(
+            "snap-1", candidate["candidate_id"]
+        )
+    except ValueError as error:
+        assert "source_atom_ids" in str(error)
+    else:
+        raise AssertionError("merge should reject a missing source atom id")

@@ -716,6 +716,45 @@ class RuleMapService:
             "evidence": atom["evidence"],
         }
 
+    def merge_candidate(self, snapshot_id: str, candidate_id: str) -> dict[str, Any]:
+        """Ask the model for one canonical rule, enforcing both source ids."""
+        from .. import llm
+
+        if not llm.is_available():
+            raise RuntimeError("LLM is not configured")
+        payload = self.build(snapshot_id)
+        candidate = next(
+            (
+                item for item in (payload.get("quality") or {}).get("merge_candidates") or []
+                if item.get("candidate_id") == candidate_id
+            ),
+            None,
+        )
+        if candidate is None:
+            raise ValueError("merge candidate not found")
+        merged = llm.merge_rule_pair(candidate["atom_a"], candidate["atom_b"])
+        if not merged:
+            raise ValueError("LLM did not return a merge suggestion")
+        required = {
+            candidate["atom_a"].get("atom_id"),
+            candidate["atom_b"].get("atom_id"),
+        }
+        cited = {
+            str(atom_id) for atom_id in (merged.get("source_atom_ids") or [])
+            if isinstance(atom_id, str)
+        }
+        if not required <= cited:
+            raise ValueError("merge suggestion must cite both source_atom_ids")
+        return {
+            "candidate_id": candidate_id,
+            "merged_text": str(merged.get("merged_text") or "").strip(),
+            "rule_type": str(merged.get("rule_type") or candidate["rule_type"]),
+            "condition": str(merged.get("condition") or "").strip(),
+            "failure_mode": str(merged.get("failure_mode") or "").strip(),
+            "rationale": str(merged.get("rationale") or "").strip(),
+            "source_atom_ids": sorted(required),
+        }
+
     # ---- quality: merge candidates + conflicts ---------------------------
 
     def _quality(
