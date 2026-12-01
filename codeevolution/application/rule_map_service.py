@@ -15,6 +15,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from collections import defaultdict
@@ -211,8 +212,26 @@ class RuleMapService:
             }
         )
 
-        api_service = self._service_projection(api_atoms)
-        interface_service = self._service_projection(interface_atoms)
+        api_service = self._service_projection(api_atoms, len(api_groups))
+        interface_service = self._service_projection(interface_atoms, len(interface_groups))
+        combined_atoms = {**api_atoms, **interface_atoms}
+        combined_groups = len({group for atom in combined_atoms.values() for group in atom["groups"]})
+        service_all = self._service_projection(combined_atoms, combined_groups)
+        service_all["groups"] = [
+            {
+                "group_key": group["group_key"],
+                "surface": group["surface"],
+                "interface_count": group["interface_count"],
+                "rule_count": group["rule_count"],
+                "coverage": group["coverage"],
+            }
+            for group in [*api_groups, *interface_groups]
+        ]
+        service_all["coverage"] = round(
+            sum(1 for group in service_all["groups"] if group["rule_count"])
+            / len(service_all["groups"]),
+            4,
+        ) if service_all["groups"] else 0.0
         integration_summary = self._integration_summary(integrations)
         digest = self._digest(api_atoms, interface_atoms, integrations)
         return {
@@ -229,8 +248,11 @@ class RuleMapService:
                 "cross_service_integration_count": integration_summary["cross_service_count"],
                 "merge_candidate_count": len(quality["merge_candidates"]),
                 "conflict_count": len(quality["conflicts"]),
+                "service_rule_count": service_all["rule_count"],
+                "service_invariant_count": service_all["invariant_count"],
             },
             "service": api_service,
+            "service_all": service_all,
             "groups": api_groups,
             "interfaces": api_interfaces,
             "interface_surface": {
@@ -668,22 +690,106 @@ class RuleMapService:
             )
         return groups
 
-    def _service_projection(self, atoms: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    def _service_projection(
+        self, atoms: dict[str, dict[str, Any]], group_count: int
+    ) -> dict[str, Any]:
+        threshold = max(2, math.ceil(group_count * 0.5)) if group_count >= 2 else 1
         rules = []
         for atom in atoms.values():
             payload = self._rule_payload(atom, "groups")
-            payload["role"] = (
-                "shared"
-                if len(atom["groups"]) >= 2 or len(atom["interface_keys"]) >= 2
-                else "local"
-            )
+            groups = len(set(atom["groups"]))
+            if group_count >= 2 and groups >= threshold:
+                role = "invariant"
+            elif groups >= 2:
+                role = "shared"
+            else:
+                role = "local"
+            payload["role"] = role
+            payload["group_count"] = groups
             rules.append(payload)
-        rules.sort(key=lambda item: (item["role"] != "shared", item["text"]))
+        rules.sort(key=lambda item: ({"invariant": 0, "shared": 1, "local": 2}[item["role"]], item["text"]))
         return {
             "rule_count": len(rules),
+            "invariant_count": sum(1 for item in rules if item["role"] == "invariant"),
             "shared_rule_count": sum(1 for item in rules if item["role"] == "shared"),
+            "local_rule_count": sum(1 for item in rules if item["role"] == "local"),
+            "group_count": group_count,
+            "invariant_threshold": threshold,
+            "invariants": [item for item in rules if item["role"] == "invariant"],
             "rules": rules,
         }
+
+    def synthesize_service(self, snapshot_id: str, surface: str = "all") -> dict[str, Any]:
+        """Ask the model for service-level rules that cite existing atoms."""
+        from .. import llm
+
+        if not llm.is_available():
+            raise RuntimeError("LLM is not configured")
+        payload = self.build(snapshot_id)
+        if surface == "api":
+            source = (payload.get("service") or {}).get("rules") or []
+        elif surface == "interface":
+            source = ((payload.get("interface_surface") or {}).get("service") or {}).get("rules") or []
+        else:
+            source = (payload.get("service_all") or {}).get("rules") or []
+        source = source[:120]
+        if not source:
+            raise ValueError("no rule atoms to synthesize")
+        last_error: ValueError | None = None
+        for _attempt in range(2):
+            result = llm.synthesize_service_rules(source)
+            if not result:
+                last_error = ValueError("LLM did not return service rules")
+                continue
+            try:
+                service_rules = self._parse_service_rules(result, source)
+            except ValueError as error:
+                last_error = error
+                continue
+            return {
+                "snapshot_id": snapshot_id,
+                "surface": surface,
+                "source_rule_count": len(source),
+                "service_rules": service_rules,
+                "uncertainties": result.get("uncertainties") or [],
+            }
+        raise last_error or ValueError("LLM returned no valid service rules")
+
+    @staticmethod
+    def _parse_service_rules(result: dict, source: list[dict]) -> list[dict]:
+        atom_by_id = {item["atom_id"]: item for item in source}
+        valid_ids = set(atom_by_id)
+        service_rules = []
+        for item in result.get("service_rules") or []:
+            if not isinstance(item, dict):
+                continue
+            cited = {str(atom_id) for atom_id in (item.get("source_rule_ids") or [])
+                     if isinstance(atom_id, str)}
+            if not cited or not cited <= valid_ids:
+                raise ValueError("service rule must cite existing source_rule_ids")
+            groups = sorted(
+                {
+                    group
+                    for atom_id in cited
+                    for group in (atom_by_id[atom_id].get("groups") or [])
+                }
+            )
+            # Do not let the model relabel a single-group rule as an
+            # invariant: the deterministic group span decides the kind.
+            kind = "invariant" if len(groups) >= 2 else "capability"
+            service_rules.append(
+                {
+                    "statement": str(item.get("statement") or "").strip(),
+                    "rule_type": str(item.get("rule_type") or "business"),
+                    "kind": kind,
+                    "groups": groups,
+                    "source_rule_ids": sorted(cited),
+                    "rationale": str(item.get("rationale") or "").strip(),
+                }
+            )
+        if not service_rules:
+            raise ValueError("LLM returned no valid service rules")
+        return service_rules
 
     def _summary(
         self, interfaces: list[dict[str, Any]], atoms: dict[str, dict[str, Any]],

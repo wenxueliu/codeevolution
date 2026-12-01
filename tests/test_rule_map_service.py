@@ -207,3 +207,89 @@ def test_rule_map_merge_candidate_rejects_missing_provenance(monkeypatch):
         assert "source_atom_ids" in str(error)
     else:
         raise AssertionError("merge should reject a missing source atom id")
+
+
+class _ServiceStore:
+    def __init__(self):
+        self.nodes = {
+            "GET|/order/a|A.a": {"business_rules": [
+                {"rule": "必须校验租户", "rule_type": "authorization"},
+                {"rule": "订单金额必须大于 0", "rule_type": "validation"},
+            ]},
+            "GET|/user/a|U.a": {"business_rules": [
+                {"rule": "必须校验租户", "rule_type": "authorization"},
+            ]},
+        }
+        self.current = ""
+
+    def list_snapshots_for_repository_snapshot(self, snapshot_id, key):
+        if key in self.nodes:
+            self.current = key
+            return [SimpleNamespace(id="explanation", entry_node_key="node")]
+        return []
+
+    def get_node(self, snapshot_id, node_key):
+        return SimpleNamespace(
+            aggregate_explanation=self.nodes.get(self.current, {}), local_explanation={}
+        )
+
+
+class _ServiceQueries:
+    def api_contract(self, snapshot_id):
+        return {"endpoints": [
+            {"method": "GET", "path": "/order/a", "handler": "A.a", "file": "A.java", "line": 1},
+            {"method": "GET", "path": "/user/a", "handler": "U.a", "file": "U.java", "line": 2},
+        ]}
+
+
+def test_rule_map_service_projection_marks_cross_group_invariants():
+    result = RuleMapService(_ServiceQueries(), _ServiceStore()).build("snap-1")
+    service = result["service_all"]
+
+    assert service["group_count"] == 2
+    invariant = next(rule for rule in service["invariants"] if rule["text"] == "必须校验租户")
+    assert invariant["role"] == "invariant"
+    assert invariant["group_count"] == 2
+    assert service["invariant_count"] == 1
+
+
+def test_rule_map_synthesize_service_requires_existing_sources(monkeypatch):
+    from codeevolution import llm
+
+    result = RuleMapService(_ServiceQueries(), _ServiceStore()).build("snap-1")
+    atom = result["service_all"]["rules"][0]
+    monkeypatch.setattr(llm, "is_available", lambda: True)
+    monkeypatch.setattr(
+        llm,
+        "synthesize_service_rules",
+        lambda rules: {"service_rules": [{
+            "statement": "所有接口必须校验租户", "rule_type": "authorization",
+            "kind": "invariant", "groups": ["order", "user"],
+            "source_rule_ids": [atom["atom_id"]], "rationale": "shared",
+        }]},
+    )
+
+    synthesized = RuleMapService(_ServiceQueries(), _ServiceStore()).synthesize_service("snap-1")
+
+    assert synthesized["service_rules"][0]["source_rule_ids"] == [atom["atom_id"]]
+    assert synthesized["service_rules"][0]["kind"] == "invariant"
+
+
+def test_rule_map_synthesize_service_rejects_unknown_source(monkeypatch):
+    from codeevolution import llm
+
+    monkeypatch.setattr(llm, "is_available", lambda: True)
+    monkeypatch.setattr(
+        llm,
+        "synthesize_service_rules",
+        lambda rules: {"service_rules": [{
+            "statement": "x", "source_rule_ids": ["missing-atom"],
+        }]},
+    )
+
+    try:
+        RuleMapService(_ServiceQueries(), _ServiceStore()).synthesize_service("snap-1")
+    except ValueError as error:
+        assert "source_rule_ids" in str(error)
+    else:
+        raise AssertionError("service synthesis should reject unknown atom ids")

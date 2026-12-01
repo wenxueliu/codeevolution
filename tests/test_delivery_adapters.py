@@ -546,3 +546,24 @@ def test_rule_map_merge_route_returns_suggestion(monkeypatch):
 
     assert payload["merged_text"] == "merged"
     assert payload["source_atom_ids"] == ["a", "b"]
+
+
+def test_rule_map_service_synthesis_route(monkeypatch):
+    from codeevolution.application import rule_map_service
+
+    monkeypatch.setattr(api, "get_rule_map_review_store", lambda: object())
+    monkeypatch.setattr(api, "get_snapshot_query_service", lambda: object())
+    monkeypatch.setattr(api, "get_explanation_snapshot_store", lambda: object())
+    monkeypatch.setattr(
+        rule_map_service.RuleMapService, "synthesize_service",
+        lambda self, snapshot_id, surface="all": {
+            "snapshot_id": snapshot_id, "surface": surface,
+            "service_rules": [{"statement": "所有接口必须校验租户"}],
+        },
+    )
+
+    payload = api.synthesize_rule_map_service(
+        api.RuleMapSaveRequest(repository_snapshot_id="snap-1"), "all"
+    )
+
+    assert payload["service_rules"][0]["statement"] == "所有接口必须校验租户"

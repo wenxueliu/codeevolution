@@ -1276,7 +1276,23 @@ def _render_rule_map_markdown(result: dict, level: str = "group") -> str:
         f"共享：{summary.get('shared_rule_count', 0)}",
         "",
     ]
-    if level == "interface":
+    if level == "service":
+        service = result.get("service_all") or {}
+        lines.append(
+            f"## 服务级规则 · {service.get('rule_count', 0)} 条 / "
+            f"不变量 {service.get('invariant_count', 0)} / "
+            f"共享 {service.get('shared_rule_count', 0)} / "
+            f"本地 {service.get('local_rule_count', 0)}"
+        )
+        lines.append("")
+        for rule in service.get("rules") or []:
+            groups = "、".join(rule.get("groups") or []) or "-"
+            lines.append(
+                f"- [{rule.get('role', 'local')}][{rule.get('rule_type', 'business')}] "
+                f"{rule.get('text', '')} — {groups}"
+            )
+        lines.append("")
+    elif level == "interface":
         for interface in result.get("interfaces") or []:
             if not interface.get("rule_count"):
                 continue
@@ -2266,7 +2282,7 @@ def main():
     p.add_argument("--snapshot-id", required=True, help="Published repository snapshot ID")
     p.add_argument(
         "--level",
-        choices=("interface", "group"),
+        choices=("service", "group", "interface"),
         default="group",
         help="Projection level (default: group)",
     )

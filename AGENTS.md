@@ -69,7 +69,7 @@ codeevolution flow --view-id <view-id> --service <member-id> --entry-id <entry-i
 codeevolution interface-contract --snapshot-id <id> [-o interface-contract] [--format json]
 
 # 业务规则地图：接口规则 → 资源分组 → 服务级规则（基于已生成的 API 解释）
-codeevolution rule-map --snapshot-id <id> [--level group|interface] [--format markdown|json]
+codeevolution rule-map --snapshot-id <id> [--level service|group|interface] [--format markdown|json]
 
 # Web 控制台
 codeevolution web                    # http://0.0.0.0:8765

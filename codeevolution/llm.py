@@ -392,3 +392,55 @@ Rules:
 JSON:"""
     data = complete_json(prompt, max_tokens=700)
     return data if isinstance(data, dict) else None
+
+
+def synthesize_service_rules(rules: list[dict]) -> dict | None:
+    """Synthesize service-level rules from existing rule atoms.
+
+    Every output rule must cite one or more input ``atom_id`` values; the
+    caller rejects a rule that does not, so service-level statements can never
+    lose provenance.
+    """
+    if not _get_llm_config():
+        return None
+    import json as _json
+
+    payload = [
+        {
+            "atom_id": item.get("atom_id"),
+            "text": item.get("text"),
+            "rule_type": item.get("rule_type"),
+            "groups": item.get("groups") or [],
+        }
+        for item in rules
+    ]
+    prompt = f"""You are synthesizing the business rules of one service from its grouped interface rules.
+
+Input rule atoms (JSON):
+{_json.dumps(payload, ensure_ascii=False)}
+
+Return JSON only:
+{{
+  "service_rules": [
+    {{
+      "statement": "A service-level invariant or capability rule.",
+      "rule_type": "validation|authorization|workflow|calculation|consistency|contract|business",
+      "kind": "invariant|capability",
+      "groups": ["group keys this rule applies to"],
+      "source_rule_ids": ["atom_id", "atom_id"],
+      "rationale": "Why these atoms support this statement."
+    }}
+  ],
+  "uncertainties": ["What could not be concluded from the input."]
+}}
+
+Rules:
+1. Use only facts present in the input atoms; do not invent constraints.
+2. Every service rule must cite at least one existing atom_id in source_rule_ids.
+3. Prefer invariants that appear across multiple groups; keep group-specific rules as capability rules.
+4. Merge duplicates but preserve all supporting atom ids.
+5. Output valid JSON, no Markdown.
+
+JSON:"""
+    data = complete_json(prompt, max_tokens=1600)
+    return data if isinstance(data, dict) else None

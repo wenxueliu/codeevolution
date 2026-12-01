@@ -75,6 +75,21 @@ const MAP = {
     }],
     entries: [],
   },
+  service_all: {
+    rule_count: 1, invariant_count: 1, shared_rule_count: 0, local_rule_count: 0,
+    group_count: 2, invariant_threshold: 2, coverage: 0.5,
+    invariants: [{
+      atom_id: 's1', surface: 'api', text: '所有接口必须校验租户', rule_type: 'authorization',
+      role: 'invariant', group_count: 2, groups: ['order', 'user'],
+      source_interfaces: ['GET|/order/list|list', 'GET|/user/info|info'], evidence: [],
+    }],
+    rules: [{
+      atom_id: 's1', surface: 'api', text: '所有接口必须校验租户', rule_type: 'authorization',
+      role: 'invariant', group_count: 2, groups: ['order', 'user'],
+      source_interfaces: ['GET|/order/list|list', 'GET|/user/info|info'], evidence: [],
+    }],
+    groups: [],
+  },
   quality: {
     merge_candidates: [{
       candidate_id: 'm1', surface: 'api', group_key: 'order', similarity: 0.91,
@@ -103,8 +118,11 @@ const MAP = {
   },
 }
 
-function mountMap() {
-  const api = { get: vi.fn(async () => MAP), request: vi.fn(async () => ({ ok: true })) }
+function mountMap(requestImpl) {
+  const api = {
+    get: vi.fn(async () => MAP),
+    request: requestImpl ? vi.fn(requestImpl) : vi.fn(async () => ({ ok: true })),
+  }
   const wrapper = mount(RuleMap, {
     props: { snapshotId: 'snap-1' },
     global: { mocks: { $api: api } },
@@ -168,6 +186,32 @@ describe('business rule map', () => {
     expect(call[1].method).toBe('PATCH')
     expect(JSON.parse(call[1].body).status).toBe('accepted')
     expect(wrapper.text()).toContain('已接受')
+  })
+
+  it('shows service-level invariants and synthesizes service rules', async () => {
+    const { wrapper } = mountMap(async (path) => {
+      if (path.includes('/api/rule-map/service/synthesize')) {
+        return {
+          service_rules: [{
+            statement: '所有接口必须校验租户', kind: 'invariant',
+            source_rule_ids: ['s1'], rationale: '两处共享',
+          }],
+        }
+      }
+      return { ok: true }
+    })
+    await flushPromises()
+
+    const tab = wrapper.findAll('button').find(button => button.text().includes('服务级规则'))
+    await tab.trigger('click')
+    expect(wrapper.text()).toContain('所有接口必须校验租户')
+    expect(wrapper.text()).toContain('不变量')
+
+    const synthesize = wrapper.findAll('button').find(button => button.text() === '生成服务级规则')
+    await synthesize.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('服务级规则建议')
+    expect(wrapper.text()).toContain('两处共享')
   })
 
   it('shows cross-service integration contracts', async () => {

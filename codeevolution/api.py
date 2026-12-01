@@ -2051,6 +2051,26 @@ def list_rule_atoms(
     }
 
 
+@app.post("/api/rule-map/service/synthesize")
+def synthesize_rule_map_service(request: RuleMapSaveRequest, surface: str = Query("all")):
+    """Synthesize service-level rules that cite existing rule atoms."""
+    from .application.rule_map_service import RuleMapService
+
+    service = RuleMapService(
+        get_snapshot_query_service(),
+        get_explanation_snapshot_store(),
+        get_rule_map_review_store(),
+    )
+    try:
+        return service.synthesize_service(request.repository_snapshot_id, surface)
+    except KeyError as error:
+        raise HTTPException(404, "repository snapshot not found") from error
+    except RuntimeError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
 @app.post("/api/rule-map/merge-candidates/{candidate_id}/merge")
 def merge_rule_map_candidate(candidate_id: str, request: RuleMapSaveRequest):
     """Generate a canonical merge suggestion that cites both source atoms."""

@@ -189,6 +189,7 @@ def test_openapi_path_snapshot():
         "/api/rule-map/conflicts/{conflict_id}",
         "/api/rule-map/merge-candidates/{candidate_id}/merge",
         "/api/rule-map/saved",
+        "/api/rule-map/service/synthesize",
         "/api/rule-map/snapshot",
         "/api/scopes",
         "/api/scopes/{scope_id}",

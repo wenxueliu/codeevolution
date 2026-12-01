@@ -4,7 +4,7 @@
     <UiState v-else-if="error" kind="error" :title="t('加载规则地图失败')" :message="error" :action-label="t('重试')" @action="load" />
     <UiState v-else-if="map && !hasRules" kind="empty" :title="t('暂无规则')" :message="t('该 Snapshot 还没有可聚合的接口业务规则。请先在「API 契约」中生成端点解释。')" />
     <template v-else-if="map">
-      <div class="rule-metrics">
+      <div v-if="mode !== 'service'" class="rule-metrics">
         <div class="metric">{{ surfaceSummary.interface_count || 0 }} <small>{{ mode === 'interface' ? t('个公开接口') : t('个接口') }}</small></div>
         <div class="metric">{{ surfaceSummary.interfaces_with_rules || 0 }} <small>{{ t('个有规则') }}</small></div>
         <div class="metric">{{ Math.round((surfaceSummary.coverage || 0) * 100) }}% <small>{{ t('覆盖率') }}</small></div>
@@ -17,10 +17,11 @@
         <div class="rule-tabs">
           <button type="button" :class="{ active: mode === 'api' }" @click="switchMode('api')">{{ t('服务规则') }}</button>
           <button type="button" :class="{ active: mode === 'interface' }" @click="switchMode('interface')">{{ t('公开接口规则') }} ({{ interfaceSummary.rule_count || 0 }})</button>
+          <button type="button" :class="{ active: mode === 'service' }" @click="switchMode('service')">{{ t('服务级规则') }} ({{ serviceAll.invariant_count || 0 }})</button>
           <button type="button" :class="{ active: mode === 'integration' }" @click="switchMode('integration')">{{ t('跨服务集成') }} ({{ summary.integration_count || 0 }})</button>
           <button type="button" :class="{ active: mode === 'quality' }" @click="switchMode('quality')">{{ t('质量检查') }} ({{ qualityCount }})</button>
         </div>
-        <label class="rule-search">
+        <label v-if="mode !== 'service'" class="rule-search">
           <input v-model.trim="search" type="search" :placeholder="t('搜索规则、分组或接口')" />
         </label>
         <label v-if="mode === 'api' || mode === 'interface'" class="rule-select">
@@ -78,6 +79,33 @@
           <UiState v-else kind="empty" :title="t('暂无规则')" :message="t('该分组暂无规则')" />
         </section>
       </div>
+
+      <template v-else-if="mode === 'service'">
+        <div class="service-summary">
+          <span class="integration-chip">{{ t('规则数量') }} {{ serviceAll.rule_count || 0 }}</span>
+          <span class="integration-chip">{{ t('不变量') }} {{ serviceAll.invariant_count || 0 }}</span>
+          <span class="integration-chip">{{ t('共享') }} {{ serviceAll.shared_rule_count || 0 }}</span>
+          <span class="integration-chip">{{ t('本地') }} {{ serviceAll.local_rule_count || 0 }}</span>
+          <span class="integration-chip">{{ t('分组数') }} {{ serviceAll.group_count || 0 }}</span>
+          <span class="quality-hint">{{ t('不变量阈值：出现在至少 {count} 个分组', { count: serviceAll.invariant_threshold || 2 }) }}</span>
+          <button type="button" class="secondary sm" :disabled="synthesizingService" @click="synthesizeService">{{ synthesizingService ? t('生成中...') : t('生成服务级规则') }}</button>
+        </div>
+        <div v-if="serviceSynthesis" class="service-synthesis">
+          <h3>{{ t('服务级规则建议') }}</h3>
+          <article v-for="(rule, index) in serviceSynthesis.service_rules || []" :key="index" class="quality-card">
+            <header>
+              <span class="quality-kind">{{ rule.kind === 'invariant' ? t('不变量') : t('能力规则') }}</span>
+              <span class="quality-group">{{ t('来源规则') }} {{ (rule.source_rule_ids || []).length }}</span>
+            </header>
+            <p class="rule-text">{{ rule.statement }}</p>
+            <p v-if="rule.rationale" class="quality-hint">{{ rule.rationale }}</p>
+          </article>
+        </div>
+        <div v-if="serviceRules.length" class="rule-cards">
+          <RuleCard v-for="rule in serviceRules" :key="rule.atom_id" :rule="rule" show-groups />
+        </div>
+        <UiState v-else kind="empty" :title="t('暂无服务级规则')" :message="t('先生成接口规则，再汇总为服务级规则。')" />
+      </template>
 
       <template v-else-if="mode === 'integration'">
         <div class="integration-summary">
@@ -201,11 +229,13 @@ export default {
       sharedOnly: false,
       exporting: false,
       updatingConflicts: {}, mergingCandidates: {}, mergeResults: {}, mergeErrors: {},
-      savingMap: false, savedDigest: '',
+      savingMap: false, savedDigest: '', synthesizingService: false, serviceSynthesis: null,
     }
   },
   computed: {
     summary() { return this.map?.summary || {} },
+    serviceAll() { return this.map?.service_all || {} },
+    serviceRules() { return this.serviceAll.rules || [] },
     interfaceSurface() { return this.map?.interface_surface || {} },
     interfaceSummary() { return this.interfaceSurface.summary || {} },
     surfaceSummary() { return this.mode === 'interface' ? this.interfaceSummary : this.summary },
@@ -312,6 +342,21 @@ export default {
         accepted: this.t('已接受'),
         resolved: this.t('已解决'),
       }[status] || status
+    },
+    async synthesizeService() {
+      this.synthesizingService = true
+      this.error = ''
+      try {
+        this.serviceSynthesis = await this.$api.request('/api/rule-map/service/synthesize?surface=all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repository_snapshot_id: this.snapshotId }),
+        })
+      } catch (err) {
+        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('生成服务级规则失败')
+      } finally {
+        this.synthesizingService = false
+      }
     },
     async saveMap() {
       this.savingMap = true
@@ -436,6 +481,9 @@ export default {
 .integration-card footer { border-top: 1px dashed #e6e9ef; padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #8a94a6; }
 .integration-card footer code { color: #4d5665; }
 .quality-hint { color: #8a94a6; font-size: 12px; }
+.service-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.service-synthesis { border: 1px dashed #dfe3ea; border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+.service-synthesis h3 { margin: 0; font-size: 14px; color: #252b36; }
 .quality-section { display: grid; gap: 8px; }
 .quality-section h3 { margin: 4px 0 0; font-size: 14px; color: #252b36; }
 .quality-list { display: grid; gap: 8px; }
