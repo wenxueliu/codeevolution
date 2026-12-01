@@ -647,6 +647,47 @@ describe('ADR workbench integration', () => {
     wrapper.unmount()
   })
 
+  it('shows the backtest verdict and confidence inline in both tables', async () => {
+    const { wrapper } = await openWorkbench()
+
+    // The commit table carries the two columns instead of hiding the result in a notice.
+    const commitHeaders = wrapper.find('[data-testid="adr-commit-table"] thead').text()
+    expect(commitHeaders).toContain('回测结论')
+    expect(commitHeaders).toContain('置信度')
+
+    // Rows without a backtest stay explicit rather than ambiguous.
+    expect(wrapper.find('[data-testid="adr-commit-backtest-verdict-sha-feat"]').text()).toBe('-')
+    expect(wrapper.find('[data-testid="adr-commit-backtest-confidence-sha-feat"]').text()).toBe('-')
+
+    const generated = wrapper.vm.adrCommits.find(item => item.sha === 'sha-generated')
+    generated.backtest = { verdict: 'partial', confidence: 0.66, status: 'ready' }
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="adr-commit-backtest-verdict-sha-generated"]').text()).toBe('部分一致')
+    expect(wrapper.find('[data-testid="adr-commit-backtest-confidence-sha-generated"]').text()).toContain('66%')
+    // The confidence column mirrors the value in the badge title, so both stay consistent.
+    expect(wrapper.find('[data-testid="adr-commit-backtest-verdict-sha-generated"] span').classes())
+      .toContain('partial')
+
+    // The other-source draft list splits the old combined cell into the same two columns.
+    const draftTable = wrapper.find('[data-testid="adr-other-drafts-table"]')
+    expect(draftTable.find('thead').text()).toContain('回测结论')
+    expect(draftTable.find('thead').text()).toContain('置信度')
+    expect(wrapper.find('[data-testid="adr-draft-backtest-verdict-d1"]').text()).toBe('部分一致')
+    expect(wrapper.find('[data-testid="adr-draft-backtest-confidence-d1"]').text()).toContain('66%')
+
+    wrapper.vm.adrDrafts = [draftFixture({ backtest: null })]
+    await flushPromises()
+    expect(wrapper.find('[data-testid="adr-draft-backtest-verdict-d1"]').text()).toBe('-')
+    expect(wrapper.find('[data-testid="adr-draft-backtest-confidence-d1"]').text()).toBe('-')
+
+    wrapper.vm.adrDrafts = [draftFixture({ backtest: { verdict: '', confidence: null, status: 'failed' } })]
+    await flushPromises()
+    expect(wrapper.find('[data-testid="adr-draft-backtest-verdict-d1"]').text()).toBe('回测失败')
+    expect(wrapper.find('[data-testid="adr-draft-backtest-confidence-d1"]').text()).toBe('-')
+    wrapper.unmount()
+  })
+
   it('lists only non-commit drafts in the other-source card', async () => {
     const { wrapper } = await openWorkbench()
 

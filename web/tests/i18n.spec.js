@@ -26,6 +26,8 @@ describe('web internationalization', () => {
   it('translates the ADR backtest feedback messages', () => {
     setLocale('en')
     expect(t('回测失败：{message}', { message: 'boom' })).toBe('Backtest failed: boom')
+    expect(t('回测结论')).toBe('Backtest verdict')
+    expect(t('置信度')).toBe('Confidence')
     expect(t('回测完成：{verdict} · 置信度 {percent}%', { verdict: 'Consistent', percent: 88 }))
       .toBe('Backtest finished: Consistent · confidence 88%')
     expect(t('该提交还没有 ADR 草稿，无法回测。请先在操作列点击「生成」，生成成功后再运行回测。'))

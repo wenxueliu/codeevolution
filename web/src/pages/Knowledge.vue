@@ -352,7 +352,7 @@
                     <table data-testid="adr-commit-table">
                       <thead><tr>
                         <th class="adr-select-cell"><input type="checkbox" :checked="adrAllCandidatesSelected" :disabled="!adrCandidateShas.length" data-testid="adr-select-all-candidates" @change="toggleAllAdrCandidates" /></th>
-                        <th>{{ t('提交') }}</th><th>{{ t('说明') }}</th><th>{{ t('作者') }}</th><th :aria-sort="adrCommitOrder === 'desc' ? 'descending' : 'ascending'"><button class="adr-sort-button" type="button" data-testid="adr-commit-sort-date" :title="adrCommitOrder === 'desc' ? t('当前按日期倒序，点击切换为正序') : t('当前按日期正序，点击切换为倒序')" @click="toggleAdrCommitOrder">{{ t('日期') }} {{ adrCommitOrder === 'desc' ? '↓' : '↑' }}</button></th><th>{{ t('文件数') }}</th><th>{{ t('状态') }}</th><th>{{ t('候选判定') }}</th><th>{{ t('跳过原因') }}</th><th>{{ t('已生成草稿') }}</th><th>{{ t('操作') }}</th>
+                        <th>{{ t('提交') }}</th><th>{{ t('说明') }}</th><th>{{ t('作者') }}</th><th :aria-sort="adrCommitOrder === 'desc' ? 'descending' : 'ascending'"><button class="adr-sort-button" type="button" data-testid="adr-commit-sort-date" :title="adrCommitOrder === 'desc' ? t('当前按日期倒序，点击切换为正序') : t('当前按日期正序，点击切换为倒序')" @click="toggleAdrCommitOrder">{{ t('日期') }} {{ adrCommitOrder === 'desc' ? '↓' : '↑' }}</button></th><th>{{ t('文件数') }}</th><th>{{ t('状态') }}</th><th>{{ t('候选判定') }}</th><th>{{ t('跳过原因') }}</th><th>{{ t('已生成草稿') }}</th><th>{{ t('回测结论') }}</th><th>{{ t('置信度') }}</th><th>{{ t('操作') }}</th>
                       </tr></thead>
                       <tbody>
                         <tr v-for="commit in adrVisibleCommits" :key="commit.sha" :data-testid="`adr-commit-row-${commit.sha}`" :class="{ skipped: !commit.candidate }">
@@ -385,6 +385,22 @@
                             <template v-if="commit.draft_id">
                               <b>{{ commit.draft_title || commit.draft_id }}</b>
                               <small class="adr-review-chip" :class="commit.review_status || 'pending'">{{ adrReviewStatusText(commit.review_status) }}</small>
+                            </template>
+                            <span v-else class="muted">-</span>
+                          </td>
+                          <td class="adr-backtest-cell" :data-testid="`adr-commit-backtest-verdict-${commit.sha}`">
+                            <span
+                              v-if="adrBacktestVerdictLabel(commit.backtest)"
+                              class="adr-backtest-summary"
+                              :class="adrBacktestVerdictKey(commit.backtest?.verdict)"
+                              :title="commit.backtest?.verdict || commit.backtest?.status || ''"
+                            >{{ adrBacktestVerdictLabel(commit.backtest) }}</span>
+                            <span v-else class="muted">-</span>
+                          </td>
+                          <td class="adr-confidence-cell" :data-testid="`adr-commit-backtest-confidence-${commit.sha}`">
+                            <template v-if="adrBacktestHasConfidence(commit.backtest)">
+                              <span class="adr-confidence-value">{{ adrBacktestConfidencePercent(commit.backtest) }}%</span>
+                              <span class="adr-confidence-track compact"><span :style="{ width: `${adrBacktestConfidencePercent(commit.backtest)}%` }"></span></span>
                             </template>
                             <span v-else class="muted">-</span>
                           </td>
@@ -519,7 +535,7 @@
               </div>
               <div v-if="adrOtherDrafts.length" class="table-wrap">
                 <table data-testid="adr-other-drafts-table">
-                  <thead><tr><th>{{ t('标题') }}</th><th>{{ t('状态') }}</th><th>{{ t('来源') }}</th><th>{{ t('生成时间') }}</th><th>{{ t('回测') }}</th><th>{{ t('审批') }}</th><th>{{ t('操作') }}</th></tr></thead>
+                  <thead><tr><th>{{ t('标题') }}</th><th>{{ t('状态') }}</th><th>{{ t('来源') }}</th><th>{{ t('生成时间') }}</th><th>{{ t('回测结论') }}</th><th>{{ t('置信度') }}</th><th>{{ t('审批') }}</th><th>{{ t('操作') }}</th></tr></thead>
                   <tbody>
                     <tr v-for="draft in adrOtherDrafts" :key="draft.id" :class="{ selected: adrDetail?.draft?.id === draft.id }">
                       <td>
@@ -530,7 +546,22 @@
                       <td><span class="term-status" :class="adrDraftStatusKey(draft.status)">{{ adrDraftStatusText(draft.status) }}</span></td>
                       <td>{{ adrSourceKindLabel(draft.source_kind) }} · <code>{{ shortAdrRef(draft.source_ref) }}</code></td>
                       <td>{{ formatSnapshotTime(draft.created_at) }}</td>
-                      <td><span class="adr-backtest-summary" :class="adrBacktestVerdictKey(draft.backtest?.verdict)" :title="draft.backtest?.verdict || draft.backtest?.status || ''">{{ adrBacktestSummary(draft.backtest) }}</span></td>
+                      <td class="adr-backtest-cell" :data-testid="`adr-draft-backtest-verdict-${draft.id}`">
+                        <span
+                          v-if="adrBacktestVerdictLabel(draft.backtest)"
+                          class="adr-backtest-summary"
+                          :class="adrBacktestVerdictKey(draft.backtest?.verdict)"
+                          :title="draft.backtest?.verdict || draft.backtest?.status || ''"
+                        >{{ adrBacktestVerdictLabel(draft.backtest) }}</span>
+                        <span v-else class="muted">-</span>
+                      </td>
+                      <td class="adr-confidence-cell" :data-testid="`adr-draft-backtest-confidence-${draft.id}`">
+                        <template v-if="adrBacktestHasConfidence(draft.backtest)">
+                          <span class="adr-confidence-value">{{ adrBacktestConfidencePercent(draft.backtest) }}%</span>
+                          <span class="adr-confidence-track compact"><span :style="{ width: `${adrBacktestConfidencePercent(draft.backtest)}%` }"></span></span>
+                        </template>
+                        <span v-else class="muted">-</span>
+                      </td>
                       <td><span class="adr-review-chip" :class="draft.review_status || 'pending'" :title="draft.review_status || 'pending'">{{ adrReviewStatusText(draft.review_status) }}</span></td>
                       <td class="adr-row-actions">
                         <button class="secondary sm" :disabled="adrDetailLoading" @click="openAdrDraft(draft)">{{ t('查看') }}</button>
@@ -1879,12 +1910,14 @@ export default {
       if (!Number.isFinite(value)) return 0
       return Math.max(0, Math.min(100, Math.round(value * 100)))
     },
-    adrBacktestSummary(backtest) {
-      if (!backtest) return '-'
-      if (backtest.verdict) {
-        return `${this.adrBacktestVerdictText(backtest.verdict)} · ${this.adrBacktestConfidencePercent(backtest)}%`
-      }
-      return this.adrBacktestStatusText(backtest.status) || '-'
+    adrBacktestVerdictLabel(backtest) {
+      if (!backtest) return ''
+      if (backtest.verdict) return this.adrBacktestVerdictText(backtest.verdict)
+      return this.adrBacktestStatusText(backtest.status) || ''
+    },
+    adrBacktestHasConfidence(backtest) {
+      const raw = backtest?.confidence
+      return raw !== null && raw !== undefined && raw !== '' && Number.isFinite(Number(raw))
     },
     adrAgentRunStatusText(status) {
       const labels = { queued: '排队中', running: '回测中', validating: '校验中', succeeded: '成功', failed: '失败', cancelled: '已取消' }
@@ -4221,6 +4254,10 @@ table[data-testid="adr-commit-table"] tr.skipped { color: #888; }
 .adr-backtest-summary.partial { background: #fff4dc; color: #8a6413; }
 .adr-backtest-summary.contradicted { background: #fcebed; color: #b8324a; }
 .adr-backtest-summary.unverifiable { background: #eef1f6; color: #4c5a72; }
+.adr-backtest-cell { white-space: nowrap; }
+.adr-confidence-cell { white-space: nowrap; }
+.adr-confidence-value { color: #3d4a5c; font-size: 11px; font-variant-numeric: tabular-nums; }
+.adr-confidence-track.compact { width: 64px; height: 4px; margin: 4px 0 0; }
 .adr-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 4px; }
 .adr-detail-section { margin-top: 13px; border-top: 1px solid #eee; padding-top: 9px; }
 .adr-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

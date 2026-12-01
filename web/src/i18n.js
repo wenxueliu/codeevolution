@@ -2061,6 +2061,8 @@ const en = {
   '批量生成进度（已选 {total} 个提交）': 'Batch progress ({total} selected commits)',
   '已完成 {completed}/{total}（{percent}%）': '{completed}/{total} finished ({percent}%)',
   '回测': 'Backtest',
+  '回测结论': 'Backtest verdict',
+  '置信度': 'Confidence',
   '审批': 'Review',
   '回测中...': 'Backtesting...',
   '回测进行中...': 'Backtest in progress...',
