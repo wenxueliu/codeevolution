@@ -198,9 +198,12 @@ class BacktestService:
         status: str = "",
         limit: int = 50,
         offset: int = 0,
+        member_id: str = "",
     ) -> dict[str, Any]:
         return {
-            "items": self.store.list_backtest_runs(draft_id, status, limit, offset),
+            "items": self.store.list_backtest_runs(
+                draft_id, status, limit, offset, member_id
+            ),
             "limit": limit,
             "offset": offset,
         }

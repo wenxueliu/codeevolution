@@ -303,6 +303,55 @@ def test_agent_settings_round_trip(tmp_path):
         assert payload["native_tools"] is False
         assert "available_runners" in payload
 
+def test_run_listing_restores_the_live_run_for_a_snapshot(tmp_path):
+    """A re-entered workbench finds its in-flight run plus the draft context."""
+    _repo, store, _service, draft, _agent_script, client = _setup(tmp_path, VALID_RESULT)
+    active = store.create_backtest_run(
+        {
+            "draft_id": draft["id"],
+            "member_id": "member-1",
+            "status": "running",
+            "mode": "agent",
+            "runner": "dsh",
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "started_at": "2026-12-01T00:00:01+00:00",
+        }
+    )
+    finished = store.create_backtest_run(
+        {
+            "draft_id": draft["id"],
+            "member_id": "member-1",
+            "status": "succeeded",
+            "mode": "agent",
+            "created_at": "2026-11-30T00:00:00+00:00",
+        }
+    )
+    with client:
+        response = client.get(
+            "/api/adr/backtest-runs",
+            params={"snapshot_id": "snapshot-1", "status": "queued,running,validating"},
+        )
+        assert response.status_code == 200, response.text
+        items = response.json()["items"]
+        assert [item["id"] for item in items] == [active["id"]]
+        # The join gives the banner its draft title/source without a second call.
+        assert items[0]["draft_title"] == "引入支付网关适配器"
+        assert items[0]["draft_source_kind"] == "text"
+
+        # The old single-status filter and draft scoping still work.
+        listed = client.get(
+            "/api/adr/backtest-runs",
+            params={"draft_id": draft["id"], "status": "succeeded"},
+        ).json()
+        assert [item["id"] for item in listed["items"]] == [finished["id"]]
+
+        # Runs are scoped to the snapshot's member.
+        other = client.get(
+            "/api/adr/backtest-runs", params={"member_id": "member-2"}
+        ).json()
+        assert other["items"] == []
+
+
 def test_agent_backtest_can_be_cancelled(tmp_path):
     slow_script = tmp_path / "slow_agent.py"
     slow_script.write_text(

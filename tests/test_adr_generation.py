@@ -1186,3 +1186,57 @@ def test_rejected_model_skip_does_not_fall_back_to_skipped(tmp_path):
         assert row["stage"] == "failed"
         assert row["generation_error"]
         assert sha in after["pending_shas"]
+
+
+def test_generation_listing_filters_live_statuses(tmp_path):
+    """Re-entering the workbench asks only for the rows that are still live."""
+    _repo, store, _service, _prompts, client = _setup(tmp_path)
+    queued = store.create_generation(
+        member_id="member-1",
+        source_kind="text",
+        source_ref="排队中",
+        source_payload={"text": {"text": "排队中"}},
+        source_digest="sha256:q",
+        status="queued",
+    )
+    running = store.create_generation(
+        member_id="member-1",
+        source_kind="file",
+        source_ref="app/payments.py",
+        source_payload={"file": {"filename": "app/payments.py"}},
+        source_digest="sha256:r",
+        status="running",
+    )
+    finished = store.create_generation(
+        member_id="member-1",
+        source_kind="text",
+        source_ref="已完成",
+        source_payload={"text": {"text": "已完成"}},
+        source_digest="sha256:f",
+        status="succeeded",
+    )
+
+    with client:
+        response = client.get(
+            "/api/adr/generations",
+            params={"snapshot_id": "snapshot-1", "status": "queued,running"},
+        )
+        assert response.status_code == 200, response.text
+        ids = {item["id"] for item in response.json()["generations"]}
+        assert ids == {queued["id"], running["id"]}
+        assert finished["id"] not in ids
+
+        # Unknown statuses match nothing instead of widening the result.
+        empty = client.get(
+            "/api/adr/generations",
+            params={"member_id": "member-1", "status": "nope"},
+        ).json()
+        assert empty["generations"] == []
+
+        # Without the filter every row is still listed (old behaviour).
+        everything = client.get(
+            "/api/adr/generations", params={"member_id": "member-1"}
+        ).json()
+        assert {item["id"] for item in everything["generations"]} == {
+            queued["id"], running["id"], finished["id"],
+        }

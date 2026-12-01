@@ -248,6 +248,11 @@ def _loads(value: Any, default: Any) -> Any:
         return default
 
 
+def _split_statuses(value: str) -> list[str]:
+    """Parse an optional comma-separated status filter (``queued,running``)."""
+    return [item.strip() for item in str(value or "").split(",") if item.strip()]
+
+
 def _synchronized(method):
     """Serialize access to the shared SQLite connection across scheduler threads."""
 
@@ -498,6 +503,7 @@ class AdrStore:
         *,
         member_id: str = "",
         batch_id: str = "",
+        status: str = "",
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -505,7 +511,9 @@ class AdrStore:
 
         The limit is honoured up to ``max_list_limit()`` (5000 by default,
         configurable) instead of being clipped to a smaller hidden value, and
-        ``offset`` keeps older rows reachable beyond one page.
+        ``offset`` keeps older rows reachable beyond one page. ``status``
+        accepts a comma-separated list so callers can ask for the live rows
+        (``queued,running``) when restoring a workbench view.
         """
         clauses: list[str] = []
         params: list[Any] = []
@@ -515,6 +523,10 @@ class AdrStore:
         if batch_id:
             clauses.append("batch_id=?")
             params.append(batch_id)
+        statuses = _split_statuses(status)
+        if statuses:
+            clauses.append(f"status IN ({','.join('?' for _ in statuses)})")
+            params.extend(statuses)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self._connection.execute(
             f"SELECT * FROM adr_generations{where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
@@ -1276,19 +1288,32 @@ class AdrStore:
         status: str = "",
         limit: int = 50,
         offset: int = 0,
+        member_id: str = "",
     ) -> list[dict[str, Any]]:
+        """Runs newest-first, joined with the draft title/source for listings.
+
+        ``status`` accepts a comma-separated list (``queued,running,validating``)
+        so a re-entered workbench can find the live run in one query.
+        """
         clauses: list[str] = []
         params: list[Any] = []
         if draft_id:
-            clauses.append("draft_id=?")
+            clauses.append("r.draft_id=?")
             params.append(draft_id)
-        if status:
-            clauses.append("status=?")
-            params.append(status)
+        if member_id:
+            clauses.append("r.member_id=?")
+            params.append(member_id)
+        statuses = _split_statuses(status)
+        if statuses:
+            clauses.append(f"r.status IN ({','.join('?' for _ in statuses)})")
+            params.extend(statuses)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self._connection.execute(
-            f"""SELECT * FROM adr_backtest_runs {where}
-                ORDER BY created_at DESC LIMIT ? OFFSET ?""",
+            f"""SELECT r.*, d.title AS draft_title, d.source_kind AS draft_source_kind
+                FROM adr_backtest_runs r
+                LEFT JOIN adr_drafts d ON d.id = r.draft_id
+                {where}
+                ORDER BY r.created_at DESC LIMIT ? OFFSET ?""",
             (*params, max(1, min(int(limit), 200)), max(0, int(offset))),
         ).fetchall()
         return [dict(row) for row in rows]

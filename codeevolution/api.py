@@ -2344,6 +2344,7 @@ def list_adr_generations(
     snapshot_id: str = Query("", max_length=200),
     member_id: str = Query("", max_length=200),
     batch_id: str = Query("", max_length=100),
+    status: str = Query("", max_length=200),
     limit: int = Query(50, ge=1, le=max_list_limit()),
     offset: int = Query(0, ge=0),
 ):
@@ -2353,7 +2354,11 @@ def list_adr_generations(
     mid = member_id
     if not mid and snapshot_id:
         mid = _adr_member_id(snapshot_id, "")
-    return {"generations": service.list_generations(member_id=mid, limit=limit, offset=offset)}
+    return {
+        "generations": service.list_generations(
+            member_id=mid, status=status, limit=limit, offset=offset
+        )
+    }
 
 
 @app.get("/api/adr/generations/{generation_id}")
@@ -2433,12 +2438,17 @@ def create_adr_backtest_run(request: AdrBacktestRunRequest):
 @app.get("/api/adr/backtest-runs")
 def list_adr_backtest_runs(
     draft_id: str = Query("", max_length=200),
-    status: str = Query("", max_length=40),
+    status: str = Query("", max_length=120),
+    snapshot_id: str = Query("", max_length=200),
+    member_id: str = Query("", max_length=200),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
+    mid = member_id
+    if not mid and snapshot_id:
+        mid = _adr_member_id(snapshot_id, "")
     return get_backtest_service().list_runs(
-        draft_id=draft_id, status=status, limit=limit, offset=offset
+        draft_id=draft_id, status=status, limit=limit, offset=offset, member_id=mid
     )
 
 

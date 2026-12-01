@@ -108,11 +108,17 @@ function mountKnowledge() {
     run: null,
     pollResponses: [],
   }
+  // What the server still reports as queued/running when the workbench opens
+  // again (a reload, another tab, or the CLI started the work).
+  const resume = { generations: [], runs: [] }
+  const commitState = { active: 0 }
 
   const commitListing = () => ({
     member_id: 'member-1', repo: '/repo', total: 4, total_all: 4, offset: 0, limit: 50,
     returned: 4, has_more: false, scanned: 2, stage: '',
-    counts: { ...COMMIT_COUNTS }, progress: { ...COMMIT_PROGRESS }, items: commitItems(),
+    counts: { ...COMMIT_COUNTS },
+    progress: { ...COMMIT_PROGRESS, active: commitState.active },
+    items: commitItems(),
   })
 
   const api = {
@@ -151,6 +157,23 @@ function mountKnowledge() {
       }
       if (path === '/api/adr/template') return template
       if (path === '/api/adr/drafts') return { drafts }
+      if (path === '/api/adr/generations') return { generations: resume.generations }
+      if (path === '/api/adr/backtest-runs') return { items: resume.runs, limit: 50, offset: 0 }
+      if (path === '/api/adr/batches/batch-1') {
+        return {
+          batch_id: 'batch-1',
+          counts: { queued: 1, running: 1, succeeded: 1, skipped: 0, failed: 0 },
+          progress: {
+            total: 3, completed: 1, finished: 2, failed: 0, skipped: 0,
+            running: 1, queued: 1, percent: 67,
+          },
+          generations: [
+            { id: 'batch-gen-0', status: 'running', source_kind: 'commit', source_ref: 'sha-feat' },
+            { id: 'batch-gen-1', status: 'queued', source_kind: 'commit', source_ref: 'sha-pending' },
+            { id: 'batch-gen-2', status: 'succeeded', source_kind: 'commit', source_ref: 'sha-generated' },
+          ],
+        }
+      }
       if (path === '/api/adr/drafts/d1') {
         return { draft: drafts[0], generation: GENERATION, backtest: BACKTEST }
       }
@@ -262,7 +285,7 @@ function mountKnowledge() {
       },
     },
   })
-  return { wrapper, api, posted, agent, drafts: () => drafts }
+  return { wrapper, api, posted, agent, resume, commitState, drafts: () => drafts }
 }
 
 async function openWorkbench() {
@@ -766,5 +789,96 @@ describe('ADR workbench integration', () => {
     expect(wrapper.vm.adrPromptText).toContain('{{diff}}')
     expect(wrapper.find('[data-testid="adr-template-textarea"]').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('resumes an in-flight generation after re-entering the workbench', async () => {
+    const context = mountKnowledge()
+    context.resume.generations = [{
+      id: 'g-restored', status: 'running', stage: 'calling_model', progress: 40,
+      source_kind: 'text', source_ref: '决定', batch_id: '',
+    }]
+    await flushPromises()
+    context.wrapper.vm.activeSection = 'adr'
+    await flushPromises()
+
+    // The task itself keeps running server-side; re-entry re-attaches the poll.
+    expect(context.wrapper.vm.adrGeneration?.id).toBe('g-restored')
+    expect(context.wrapper.vm.adrActiveGeneration).toBe(true)
+    expect(context.wrapper.vm.adrPollTimer).toBeTruthy()
+    const progress = context.wrapper.find('[data-testid="adr-generation-progress"]')
+    expect(progress.exists()).toBe(true)
+    expect(progress.text()).toContain('40%')
+    context.wrapper.unmount()
+  })
+
+  it('reattaches to a running batch after re-entering the workbench', async () => {
+    const context = mountKnowledge()
+    context.resume.generations = [{
+      id: 'batch-gen-0', status: 'running', batch_id: 'batch-1',
+      source_kind: 'commit', source_ref: 'sha-feat',
+    }]
+    await flushPromises()
+    context.wrapper.vm.activeSection = 'adr'
+    await flushPromises()
+
+    expect(context.wrapper.vm.adrBatchId).toBe('batch-1')
+    expect(context.wrapper.vm.adrBatchActive).toBe(true)
+    expect(context.wrapper.vm.adrBatchPollTimer).toBeTruthy()
+    const batch = context.wrapper.find('[data-testid="adr-batch-progress"]')
+    expect(batch.exists()).toBe(true)
+    expect(batch.text()).toContain('已完成 2/3（67%）')
+    context.wrapper.unmount()
+  })
+
+  it('reattaches to a running agent backtest with its original elapsed time', async () => {
+    const context = mountKnowledge()
+    const startedAt = new Date(Date.now() - 120000).toISOString()
+    context.resume.runs = [{
+      id: 'run-restored', draft_id: 'd1', status: 'running', mode: 'agent',
+      started_at: startedAt, created_at: startedAt,
+      draft_source_kind: 'text', draft_title: '测试 ADR',
+    }]
+    context.agent.run = context.resume.runs[0]
+    await flushPromises()
+    context.wrapper.vm.activeSection = 'adr'
+    await flushPromises()
+
+    expect(context.wrapper.vm.adrAgentRun?.id).toBe('run-restored')
+    expect(context.wrapper.vm.adrAgentActive).toBe(true)
+    expect(context.wrapper.vm.adrAgentElapsed).toBeGreaterThanOrEqual(119)
+    expect(context.wrapper.vm.adrAgentPollTimer).toBeTruthy()
+    const notice = context.wrapper.find('[data-testid="adr-draft-backtest-notice"]')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('回测中')
+    context.wrapper.unmount()
+  })
+
+  it('polls the commit table while queued work remains and stops when it settles', async () => {
+    const context = await openWorkbench()
+    expect(context.wrapper.vm.adrCommitPollTimer).toBeFalsy()
+
+    // Work started elsewhere (another tab, the CLI) still shows up as active.
+    context.commitState.active = 1
+    await context.wrapper.vm.loadAdrCommits()
+    expect(context.wrapper.vm.adrHasActiveCommits).toBe(true)
+    expect(context.wrapper.vm.adrCommitPollTimer).toBeTruthy()
+
+    context.commitState.active = 0
+    await context.wrapper.vm.loadAdrCommits()
+    expect(context.wrapper.vm.adrHasActiveCommits).toBe(false)
+    expect(context.wrapper.vm.adrCommitPollTimer).toBeNull()
+    context.wrapper.unmount()
+  })
+
+  it('leaves an already-active poll alone when re-entering', async () => {
+    const context = await openWorkbench()
+    context.commitState.active = 1
+    await context.wrapper.vm.loadAdrCommits()
+    const existing = context.wrapper.vm.adrCommitPollTimer
+    expect(existing).toBeTruthy()
+
+    await context.wrapper.vm.resumeAdrTasks()
+    expect(context.wrapper.vm.adrCommitPollTimer).toBe(existing)
+    context.wrapper.unmount()
   })
 })

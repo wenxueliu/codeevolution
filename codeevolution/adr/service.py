@@ -1619,10 +1619,10 @@ class AdrService:
         return {"generation": generation, "draft": draft}
 
     def list_generations(
-        self, member_id: str = "", limit: int = 50, offset: int = 0
+        self, member_id: str = "", limit: int = 50, offset: int = 0, status: str = ""
     ) -> list[dict[str, Any]]:
         return self.store.list_generations(
-            member_id=member_id, limit=limit, offset=offset
+            member_id=member_id, status=status, limit=limit, offset=offset
         )
 
     def batch_progress(self, batch_id: str) -> dict[str, Any]:

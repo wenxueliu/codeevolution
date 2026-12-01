@@ -1319,6 +1319,7 @@ export default {
       adrSubmitting: false, adrError: '', adrGeneration: null, adrDraft: null, adrPollTimer: null,
       adrSuccessNote: '', adrSuccessDraftId: '',
       adrBatchId: '', adrBatch: null, adrBatchPollTimer: null, adrBatchNote: '', adrBatchSubmitting: false,
+      adrCommitPollTimer: null, adrResumeInFlight: false,
       adrCommits: [], adrCommitsLoading: false, adrCommitsError: '', adrCommitsScanned: 0, adrCommitsLoadedFor: '',
       adrCommitsTotal: 0, adrCommitsTotalAll: 0, adrCommitOffset: 0, adrCommitPageSize: 50,
       adrCommitCounts: {}, adrCommitProgress: null, adrStageFilter: '', adrCommitsSeq: 0,
@@ -1526,6 +1527,12 @@ export default {
     adrBatchActive() {
       return (this.adrBatch?.generations || []).some(item => ['queued', 'running'].includes(item.status))
     },
+    // Queued/generating rows from the server's whole-history snapshot. When the
+    // workbench did not start the work (a reload, another tab or the CLI), the
+    // commit table still needs a light poll until those rows settle.
+    adrHasActiveCommits() {
+      return Number(this.adrCommitProgress?.active || 0) > 0
+    },
     adrBatchCounts() {
       const counts = this.adrBatch?.counts || {}
       if (Object.keys(counts).length) {
@@ -1731,7 +1738,8 @@ export default {
         this.clearLlmPoll()
         this.promptText = DEFAULT_ENDPOINT_GUIDANCE; this.promptDefaults = { ...DEFAULT_PROMPT_TEMPLATES }; this.promptTemplates = { ...DEFAULT_PROMPT_TEMPLATES }; this.promptCurrent = null; this.promptProfiles = []; this.promptError = ''
         this.batchJob = null; this.clearBatchPoll()
-        this.clearAdrPoll(); this.clearAdrBatchPoll()
+        this.clearAdrPoll(); this.clearAdrBatchPoll(); this.clearAdrCommitPoll()
+        this.adrResumeInFlight = false
         this.adrGeneration = null; this.adrDraft = null; this.adrSubmitting = false; this.adrError = ''
         this.adrSuccessNote = ''; this.adrSuccessDraftId = ''
         this.adrBatchId = ''; this.adrBatch = null; this.adrBatchNote = ''; this.adrBatchSubmitting = false
@@ -1778,6 +1786,7 @@ export default {
     this.clearBatchPoll()
     this.clearAdrPoll()
     this.clearAdrBatchPoll()
+    this.clearAdrCommitPoll()
     this.clearAdrAgentPoll()
     for (const timer of Object.values(this.explanationPollTimers)) clearTimeout(timer)
   },
@@ -2043,6 +2052,70 @@ export default {
       if (!this.adrTemplate) tasks.push(this.loadAdrTemplate())
       if (!this.adrAgentSettings) tasks.push(this.loadAdrAgentSettings())
       if (tasks.length) await Promise.all(tasks)
+      await this.resumeAdrTasks()
+    },
+    // The scheduler runs server-side, so leaving the page never cancels work.
+    // Re-entering re-attaches to whatever is still queued/running: batch card,
+    // single generation card and the agent backtest run (with its real start).
+    async resumeAdrTasks() {
+      if (!this.snapshotId || this.adrResumeInFlight) return
+      this.adrResumeInFlight = true
+      const snapshotId = this.snapshotId
+      try {
+        const [generationData, runData] = await Promise.all([
+          this.$api.get('/api/adr/generations', {
+            snapshot_id: snapshotId, status: 'queued,running', limit: 20,
+          }),
+          this.$api.get('/api/adr/backtest-runs', {
+            snapshot_id: snapshotId, status: 'queued,running,validating', limit: 20,
+          }),
+        ])
+        // A snapshot switch while the lookup was in flight must not paint the
+        // previous member's tasks into the new workbench.
+        if (snapshotId !== this.snapshotId) return
+        const active = (generationData?.generations || [])
+          .filter(item => ['queued', 'running'].includes(item.status))
+        const batchGeneration = active.find(item => item.batch_id)
+        if (batchGeneration?.batch_id) {
+          if (!this.adrBatchPollTimer) {
+            this.adrBatchId = batchGeneration.batch_id
+            await this.refreshAdrBatch()
+            if (snapshotId !== this.snapshotId) return
+          }
+        } else if (!this.adrGeneration) {
+          const single = active[0]
+          if (single) {
+            this.adrGeneration = single
+            this.adrDraft = null
+            if (this.adrActiveGeneration) this.scheduleAdrPoll()
+          }
+        }
+        const run = (runData?.items || []).find(item => this.adrAgentRunActive(item.status))
+        if (run && !this.adrAgentActive && !this.adrAgentStartingDraftId) {
+          this.adrAgentRun = run
+          this.adrAgentDraftId = run.draft_id
+          this.adrAgentSource = run.draft_source_kind === 'commit' ? 'commit' : 'draft'
+          const started = Date.parse(run.started_at || run.created_at || '') || Date.now()
+          this.adrAgentStartedAt = started
+          this.adrAgentElapsed = Math.max(0, Math.round((Date.now() - started) / 1000))
+          this.adrBacktestNotice = {
+            source: this.adrAgentSource,
+            tone: 'info',
+            draftId: run.draft_id,
+            text: this.adrAgentProgressText(this.adrAgentElapsed),
+            agentRunId: run.id,
+            agentDraftId: run.draft_id,
+            agentLog: '',
+            agentLogVisible: false,
+            agentFallback: false,
+          }
+          this.scheduleAdrAgentPoll()
+        }
+      } catch {
+        // Best effort: a failed lookup must not block the workbench.
+      } finally {
+        this.adrResumeInFlight = false
+      }
     },
     applyAdrCommits(data) {
       this.adrCommits = data?.items || []
@@ -2060,6 +2133,7 @@ export default {
         this.adrCommits.filter(item => item.candidate || this.adrForce).map(item => item.sha),
       )
       this.adrSelectedCommitShas = this.adrSelectedCommitShas.filter(sha => selectable.has(sha))
+      this.syncAdrCommitPoll()
     },
     toggleAdrCommitOrder() {
       this.adrCommitOrder = this.adrCommitOrder === 'desc' ? 'asc' : 'desc'
@@ -2554,6 +2628,31 @@ export default {
         this.adrBatchNote = this.t('批量生成结束：成功 {succeeded}，跳过 {skipped}，失败 {failed}。', this.adrBatchCounts)
         await Promise.all([this.loadAdrDrafts(), this.loadAdrCommits()])
       }
+    },
+    clearAdrCommitPoll() {
+      if (this.adrCommitPollTimer) clearTimeout(this.adrCommitPollTimer)
+      this.adrCommitPollTimer = null
+    },
+    // Keep the commit table live while any row is queued/generating, even when
+    // this tab did not start the work (another tab, the CLI, or a reload). The
+    // dedicated generation/batch polls already refresh the table, so they win.
+    syncAdrCommitPoll() {
+      this.clearAdrCommitPoll()
+      if (!this.adrHasActiveCommits) return
+      if (this.adrActiveGeneration || this.adrBatchActive) return
+      this.adrCommitPollTimer = setTimeout(() => this.refreshAdrCommitPoll(), 2500)
+    },
+    async refreshAdrCommitPoll() {
+      this.adrCommitPollTimer = null
+      if (!this.snapshotId) return
+      if (this.adrCommitsLoading) {
+        this.syncAdrCommitPoll()
+        return
+      }
+      await this.loadAdrCommits()
+      // applyAdrCommits resynced already; keep the loop alive after a failed
+      // refresh so a transient error does not freeze the table.
+      if (this.adrHasActiveCommits) this.syncAdrCommitPoll()
     },
     async openAdrDraft(draft, options = {}) {
       if (!draft?.id) return
@@ -3123,7 +3222,7 @@ export default {
       await this.$runAsync(async () => {
         this.report = await this.$api.get('/api/knowledge', { snapshot_id: this.snapshotId, include_llm: includeLlm, complete: true })
         await Promise.all([this.loadPromptProfiles(), this.loadBatchStatus(), this.loadTerms(), this.loadExplanationStatuses(), this.loadTaxonomyState(), this.loadAdrPrompts(), this.loadAdrDrafts()])
-        if (this.activeSection === 'adr') await Promise.all([this.loadAdrCommits(), this.loadAdrTemplate(), this.loadAdrAgentSettings()])
+        if (this.activeSection === 'adr') await Promise.all([this.loadAdrCommits(), this.loadAdrTemplate(), this.loadAdrAgentSettings(), this.resumeAdrTasks()])
         for (const timer of Object.values(this.explanationPollTimers)) clearTimeout(timer)
         this.explanationPollTimers = {}
         this.apiExplanations = {}

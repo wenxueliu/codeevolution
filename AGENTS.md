@@ -168,6 +168,12 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
 - **Agent 审计**：`adr_backtest_runs` 保存 workspace、命令、exit code、耗时、取消标记、
   `result_digest`、日志路径；`adr backtest-runs show/logs` 与
   `GET /api/adr/backtest-runs/{id}` 可查看，服务重启会把中断的 run 标为 failed 并重排 queued。
+- **重进恢复**：生成与回测都在服务端线程池执行，离开页面/刷新浏览器不会取消任务。重新进入
+  ADR 工作台时会按 snapshot 查询 `GET /api/adr/generations?status=queued,running` 与
+  `GET /api/adr/backtest-runs?snapshot_id=…&status=queued,running,validating`，恢复单次生成
+  卡片、批量进度卡（由活动的 `batch_id` 取 `/api/adr/batches/{id}`）和回测的已耗时/日志/取消，
+  并续上对应轮询；提交表存在排队/生成中行时还有一条轻量列表轮询，直到这些行结束。
+  批次与 run 身份以 SQLite 为准，不再只存在浏览器内存里。
 - **人工审批**：`adr review <draft-id> --approve|--reject [--rating 1-5] [--comment]
   [--reviewer]`；审批后才允许 `adr export` 写入仓库 `docs/adr` 并重建索引（未审批返回 409）。
 - **精修与版本**：`adr edit <draft-id> --file refined.md [--title] [--editor] [--note]`
