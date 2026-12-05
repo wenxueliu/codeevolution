@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |------|------|
 | 文档版本 | 1.0 |
-| 状态 | 已实现（`interface_contract` v3） |
+| 状态 | 已实现（`interface_contract` v4） |
 | 日期 | 2026-11-27 |
 | 能力编号 | 能力矩阵 #17 |
 | 核心代码 | `codeevolution/analysis/knowledge/interface_contract.py`、`codeevolution/analysis/knowledge/public_members.py`、`codeevolution/application/snapshot_query_service.py`、`codeevolution/cli.py`、`codeevolution/api.py`、`web/src/pages/Knowledge.vue` |
@@ -106,7 +106,7 @@ SDK / Library 类仓库没有 HTTP 路由、MQ 通道或定时任务，`api_cont
 设计要点：
 
 - **只读冻结图谱**：公开面是冻结 CodeGraph 的纯函数，旧快照可在读取边界重算，不重新发布。
-- **版本化**：`INTERFACE_VERSION = 3`；版本不匹配时用 `handle.graph` 重建。
+- **版本化**：`INTERFACE_VERSION = 4`；版本不匹配时用 `handle.graph` + 冻结源码重建。
 - **全量返回**：公开面已经是过滤后的契约，1,000 条只是安全阀，且返回 `truncated`。
 - **单一实现**：CLI 与 HTTP 导出共用 `cli.py` 的文档构造函数与 Markdown 渲染，避免漂移。
 
@@ -210,8 +210,29 @@ Java / Kotlin / Scala 的 POJO、DTO、实体里，getter/setter、构造方法�
 | `isX()` / `hasX()`（0 参）但类没有同名字段 | 保留 | 业务条件（如 `isEligibleForRefund()`） |
 | `getX(T other)` 等带参查询、静态工厂（`success()`、`of()`） | 保留 | 不是字段访问，是公开 API |
 
-非 JVM 语言**不套用**该规则：Python 的 `@property`、TypeScript 的 `get x()`
-就是显式声明的公开面，`__init__` 由下划线规则覆盖。
+TypeScript / Go 等语言**不套用**该规则：`get x()`、结构体字段辅助函数就是它们的声明面。
+
+### R4.6 Python 访问器需要源码证据
+
+CodeGraph 0.9.x 对 Python **不保存装饰器**（`decorators` 列恒为空），也不会为
+`self.x` 或类属性生成节点。因此 Python 无法像 Java 那样用「名字 + 字段节点」判定，
+等价证据只能来自**快照冻结的源码**：`python_accessors.py` 用 `ast` 解析，只认
+可证明是纯字段读写的写法（该解析结果按文件缓存，并在 `accessor_index()` 里按
+provider 身份复用）。
+
+| 成员 | 处理 | 依据 |
+|------|------|------|
+| `@property` / `@cached_property`，函数体只有 `return self.x` | 排除 | 纯字段读取 |
+| `@property`，函数体有计算、校验或多语句（如 `return self.a + self.b`、`self.status == ...`） | 保留 | 承载业务语义 |
+| `@x.setter` / `.getter` / `.deleter`，函数体只有 `self.x = value` | 排除 | 纯字段写入 |
+| `get_x()` / `set_x(v)` / `is_x()` / `has_x()`，函数体是对**同名**属性的纯读写 | 排除 | 访问器命名约定 |
+| `get_snapshot(snapshot_id)` 等读存储或调用其它对象的方法 | 保留 | 真实 API，不是字段访问 |
+| `with_x(v)`（0/1 参）且为同名属性纯读写 | 排除 | 链式访问器 |
+
+**安全降级**：拿不到源码（如旧快照未冻结该文件、调用方未传 `sources`）时
+`accessor_index()` 返回 `None`，Python 访问器**全部保留**——宁可多列，不会误删。
+实测本仓库 210 个 property / getter 命名形态的方法中只剔除 3 个纯字段读取，
+`status`、`publishable`、`is_merge` 等计算属性全部保留。
 
 ### R5 结果完整返回，禁止静默截断
 
@@ -222,7 +243,7 @@ Java / Kotlin / Scala 的 POJO、DTO、实体里，getter/setter、构造方法�
 ### R6 版本化重建
 
 `INTERFACE_VERSION` 从 1 → 2（调用图根与 HTTP 互斥）→ 3（JVM 样板成员与
-`com/example` 包路径）。读取旧快照时，`SnapshotQueryService._with_interface_contract`
+`com/example` 包路径）→ 4（Python 访问器源码证据）。读取旧快照时，`SnapshotQueryService._with_interface_contract`
 检测到版本不匹配，用**快照冻结的 CodeGraph** 重新计算公开面，不修改不可变 facts，
 也不需要重新发布快照。因此升级不需要重跑分析。
 
@@ -386,7 +407,7 @@ if not inbound:  # 没有 HTTP 入口的 SDK
 | `declared_by` | 声明它的包入口 `__init__.py` |
 | `caller_count` | 仓库内非测试内部调用方数量（证据，不改变 declared 结论） |
 | `internal_callers` | 前 5 个调用方（名字/文件/行） |
-| `member_count` | 类公开方法数量（已剔除 JVM 样板成员，见 R4.5） |
+| `member_count` | 类公开方法数量（已剔除 JVM 样板成员与 Python 纯字段访问器，见 R4.5 / R4.6） |
 | `calls` | 导出文档中的直接下游调用（最多 20） |
 | `members` | 导出文档中类的公开方法（最多 50） |
 
@@ -457,7 +478,10 @@ if not inbound:  # 没有 HTTP 入口的 SDK
 - HTTP 处理函数在 inferred / declared 两条路径都被剔除；
 - Java 构造方法、getter/setter、`toString`/`equals`/`hashCode` 与有字段支撑的
   `isX()` 不进入公开面，而业务谓词、静态工厂与带参查询保留；
-- 非 JVM 语言的属性访问器不被误删；
+- Python 纯字段读写的 `@property`/`.setter`/`get_x`/`set_x` 被剔除，带计算逻辑的
+  property 与 `get_snapshot(snapshot_id)` 这类真实 API 保留；
+- 没有源码证据时 Python 访问器一律保留（安全降级）；
+- 非 JVM 语言（TS/Go）的属性访问器不被误删；
 - JVM 默认包 `com/example` 不被当成示例目录；
 - 250 条结果全量序列化，`truncated=false`。
 
@@ -527,7 +551,7 @@ repository_snapshot_id=ee790401-be19-44d3-9999-8e000963a634&format=markdown"
 - [x] 推断根剔除内部调用方、内部实例化类方法、嵌套函数
 - [x] HTTP 处理函数与 API 契约互斥
 - [x] 全量返回并标记 `truncated`
-- [x] 旧快照读取边界重建（v3）
+- [x] 旧快照读取边界重建（v4）
 - [x] CLI / HTTP / Web / 拓扑四条消费路径
 - [x] 中英文界面词条
 - [x] 后端全量测试与真实仓库回归

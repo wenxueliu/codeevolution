@@ -7,6 +7,7 @@ import json
 from codeevolution.analysis.knowledge.api_contract import ApiContractExtractor
 from codeevolution.analysis.knowledge.node_rule import SnapshotNodeRuleService
 from codeevolution.analysis.knowledge.public_members import class_members
+from codeevolution.analysis.knowledge.python_accessors import accessor_index
 from codeevolution.infrastructure.snapshot_bundle_resolver import (
     RepositorySnapshotHandle,
     SnapshotBundleResolver,
@@ -222,6 +223,8 @@ class SnapshotQueryService:
 
         try:
             extractor = KnowledgeExtractor(handle.graph, handle.sources)
+            # handle.sources is the frozen source inventory, so Python
+            # @property/accessor evidence is reproducible without the checkout.
             heat_map = KnowledgeExtractor._serialize_heat_map(extractor.extract_heat_map())
         except Exception:
             return facts
@@ -237,6 +240,8 @@ class SnapshotQueryService:
 
         try:
             extractor = KnowledgeExtractor(handle.graph, handle.sources)
+            # handle.sources is the frozen source inventory, so Python
+            # @property/accessor evidence is reproducible without the checkout.
             config = KnowledgeExtractor._serialize_config_consumption(
                 extractor.extract_config_consumption()
             )
@@ -257,6 +262,8 @@ class SnapshotQueryService:
 
         try:
             extractor = KnowledgeExtractor(handle.graph, handle.sources)
+            # handle.sources is the frozen source inventory, so Python
+            # @property/accessor evidence is reproducible without the checkout.
             interface = KnowledgeExtractor._serialize_interface(
                 extractor.extract_interface_contract()
             )
@@ -454,7 +461,9 @@ class SnapshotQueryService:
                             "signature": row.get("signature") or "",
                             "line": row.get("start_line") or 0,
                         }
-                        for row in class_members(symbols, entry["qualified_name"])
+                        for row in class_members(
+                            symbols, entry["qualified_name"], accessor_index(getattr(handle, "sources", None))
+                        )
                     ][:50]
                 entries.append(
                     {
@@ -712,7 +721,7 @@ def _entry_node_ids(handle, entry: dict) -> list[tuple[str, str]]:
             symbols = []
         nodes.extend(
             (row.get("id") or "", row.get("name") or "")
-            for row in class_members(symbols, qualified)
+            for row in class_members(symbols, qualified, accessor_index(getattr(handle, "sources", None)))
         )
     if entry.get("node_id"):
         nodes.append((entry["node_id"], entry.get("name") or ""))

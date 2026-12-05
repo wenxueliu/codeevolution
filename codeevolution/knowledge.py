@@ -76,7 +76,9 @@ class KnowledgeExtractor:
         self._entities = CoreEntityExtractor(reader, self._layers.classify_file)
         self._config = ConfigUsageExtractor(reader, self.source_provider)
         self._dependencies = DependencyExtractor(reader)
-        self._interface = InterfaceContractExtractor(reader)
+        # Python @property evidence comes from source, which the facade
+        # already owns; the frozen snapshot provider is used when publishing.
+        self._interface = InterfaceContractExtractor(reader, self.source_provider)
         self._authorization = AuthorizationExtractor(reader)
         self._pages = FrontendPageExtractor(self.source_provider)
         self._heatmap = HeatmapExtractor(reader, self._get_call_graph, self._layers.classify_file)

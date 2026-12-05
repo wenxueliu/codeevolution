@@ -441,8 +441,12 @@ class CrossRepoImplementation:
             if not inbound:
                 from ...analysis.knowledge.interface_contract import InterfaceContractExtractor
                 from ...analysis.knowledge.public_members import class_members
+                from ...infrastructure.source_filesystem import FileSystemSourceProvider
 
-                for entry in InterfaceContractExtractor(reader).extract():
+                sources = FileSystemSourceProvider(Path(db_path).parent.parent)
+                extractor = InterfaceContractExtractor(reader, sources)
+
+                for entry in extractor.extract():
                     roots = [entry]
                     if entry.get("kind") == "class" and entry.get("qualified_name"):
                         # A class node has no outgoing calls edges; reach its
@@ -459,6 +463,7 @@ class CrossRepoImplementation:
                             for row in class_members(
                                 reader.symbols_in_file(entry["file_path"]),
                                 entry["qualified_name"],
+                                extractor.accessors,
                             )
                         ] or [entry]
                     for root in roots:

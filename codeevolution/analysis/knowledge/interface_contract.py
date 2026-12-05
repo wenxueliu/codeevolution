@@ -46,8 +46,9 @@ from .public_members import (
     declared_field_names,
     is_public_member,
 )
+from .python_accessors import accessor_index
 
-INTERFACE_VERSION = 3
+INTERFACE_VERSION = 4
 
 # Path segments that never carry importable surface code.  Matched against the
 # package/source path, not the Java/Kotlin source root: ``com/example/...`` is
@@ -191,10 +192,15 @@ def _module_candidates(entry_path: str, module: str) -> list[str]:
 
 
 class InterfaceContractExtractor:
-    def __init__(self, source: Any):
+    def __init__(self, source: Any, sources: Any = None):
         # Callable fallback keeps the composable-step protocol used by the
         # other knowledge extractors.
         self.source = source
+        # Python accessor evidence needs @property, which CodeGraph does not
+        # persist; ``sources`` is the snapshot's frozen source inventory (or any
+        # object with ``read_text``).  Without it Python properties simply stay
+        # part of the surface, never the reverse.
+        self.accessors = accessor_index(sources)
         self._callers: dict[str, list[dict[str, Any]]] = {}
         self._instantiators: dict[str, list[dict[str, Any]]] = {}
         self._symbols: dict[str, list[dict[str, Any]]] = {}
@@ -338,7 +344,7 @@ class InterfaceContractExtractor:
             else:
                 owner = ""
                 field_names = set()
-            if not is_public_member(row, owner, field_names):
+            if not is_public_member(row, owner, field_names, self.accessors):
                 # JVM getters/setters, constructors and Object methods are
                 # boilerplate even when nothing in the repo calls them.
                 continue
@@ -385,7 +391,9 @@ class InterfaceContractExtractor:
             "internal_callers": callers[:5],
         }
         if kind == "class":
-            entry["member_count"] = len(class_members(self._symbols_in(file_path), qualified))
+            entry["member_count"] = len(
+                class_members(self._symbols_in(file_path), qualified, self.accessors)
+            )
         return entry
 
     @staticmethod

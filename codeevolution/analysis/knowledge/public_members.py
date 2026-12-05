@@ -16,13 +16,18 @@ The rule is language-aware and deliberately conservative:
 * ``isX``/``hasX`` predicates are dropped **only when the class declares a
   matching field**: ``isPaid()`` over field ``paid`` is a bean getter, while
   ``isEligible()`` with no such field is a business condition and stays.
-* **Everything else** (Python, TypeScript, Go, ...) keeps property accessors on
-  purpose: ``@property`` / ``get x()`` *is* the declared surface there, and
-  Python's ``__init__`` is already filtered by the underscore rule.
+* **Python** drops ``@property`` / ``@x.setter`` and ``get_x``/``set_x``/
+  ``is_x``/``has_x`` methods only when the frozen source proves the method is a
+  plain field read or write.  ``@property def total(self): return self.a + self.b``
+  is business logic and stays; ``__init__`` is already covered by the underscore
+  rule.
+* **Every other language** (TypeScript, Go, ...) keeps accessors on purpose:
+  ``get x()`` / struct field helpers are the declared surface there.
 
-The heuristics only read graph nodes (name, signature, kind, and sibling
-fields), never source code, so they stay a pure function of the frozen
-CodeGraph.
+JVM and most rules read only graph nodes (name, signature, kind, sibling
+fields); Python needs the one extra source parse in ``python_accessors.py``
+because CodeGraph keeps neither decorators nor attribute nodes for it.  Both
+are pure functions of the frozen snapshot.
 """
 
 from __future__ import annotations
@@ -31,13 +36,12 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-# Languages whose accessors are compiler boilerplate rather than a declared
-# surface.  Java/Kotlin/Scala all use the ``getX``/``setX`` JVM-bean convention.
+# The judgement itself lives in the repository's declaration
+# (``interface_policy.py``) so it can be inspected and edited instead of being a
+# black box.  The constants below are only the built-in default policy, which
+# equals the rules previously hardcoded here.
 JVM_LANGUAGES = frozenset({"java", "kotlin", "scala"})
 BOILERPLATE_ACCESSOR_LANGUAGES = JVM_LANGUAGES
-
-# ``java.lang.Object`` protocol methods.  A POJO re-declaring these is not
-# exposing a business capability.
 OBJECT_METHOD_NAMES = frozenset({
     "toString", "hashCode", "equals", "clone", "finalize", "getClass",
     "notify", "notifyAll", "wait",
@@ -46,8 +50,6 @@ OBJECT_METHOD_NAMES = frozenset({
 # Property-backed field kinds inside one class.
 FIELD_KINDS = frozenset({"field", "property", "variable", "constant", "enum_member"})
 
-_GETTER_SETTER = re.compile(r"^(?:get|set|with)(?=[A-Z_])(\w*)$")
-_PREDICATE = re.compile(r"^(?:is|has)(?=[A-Z_])(\w*)$")
 _PARAMS = re.compile(r"\((?P<params>.*)\)\s*$", re.S)
 
 
@@ -202,10 +204,17 @@ def is_fluent_setter(row: Any, owner: str | None = None) -> bool:
 
 
 def is_boilerplate_member(
-    row: Any, owner: str | None = None, field_names: Iterable[str] | None = None
+    row: Any,
+    owner: str | None = None,
+    field_names: Iterable[str] | None = None,
+    accessors: Any = None,
 ) -> bool:
     """True when a class member is compiler/IDE boilerplate, not contract."""
     language = (field(row, "language") or "").strip().lower()
+    if language == "python":
+        # Python has no field nodes and CodeGraph keeps no decorators, so the
+        # evidence comes from the frozen source (see python_accessors.py).
+        return bool(accessors is not None and accessors.is_boilerplate(row, owner))
     if language not in BOILERPLATE_ACCESSOR_LANGUAGES:
         return False
     if (field(row, "kind") or "").strip().lower() not in {"method", "constructor"}:
@@ -222,7 +231,10 @@ def is_boilerplate_member(
 
 
 def is_public_member(
-    row: Any, owner: str | None = None, field_names: Iterable[str] | None = None
+    row: Any,
+    owner: str | None = None,
+    field_names: Iterable[str] | None = None,
+    accessors: Any = None,
 ) -> bool:
     """A class member worth showing as part of the class's public contract.
 
@@ -236,7 +248,7 @@ def is_public_member(
         return False
     if (field(row, "visibility") or "").strip().lower() in {"private", "protected", "internal"}:
         return False
-    return not is_boilerplate_member(row, owner, field_names)
+    return not is_boilerplate_member(row, owner, field_names, accessors)
 
 
 def declared_field_names(symbols: Iterable[Any], class_qualified_name: str) -> set[str]:
@@ -252,7 +264,9 @@ def declared_field_names(symbols: Iterable[Any], class_qualified_name: str) -> s
     }
 
 
-def class_members(symbols: Iterable[Any], class_qualified_name: str) -> list[Any]:
+def class_members(
+    symbols: Iterable[Any], class_qualified_name: str, accessors: Any = None
+) -> list[Any]:
     """Methods declared directly by one class that belong to its contract.
 
     ``symbols`` is one file's declared symbols (``symbols_in_file``).  Fields of
@@ -269,5 +283,5 @@ def class_members(symbols: Iterable[Any], class_qualified_name: str) -> list[Any
         row for row in rows
         if (field(row, "qualified_name") or "").startswith(prefix)
         and (field(row, "kind") or "").strip().lower() == "method"
-        and is_public_member(row, owner, field_names)
+        and is_public_member(row, owner, field_names, accessors)
     ]

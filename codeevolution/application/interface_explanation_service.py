@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from .. import llm
 from ..analysis.knowledge.public_members import class_members
+from ..analysis.knowledge.python_accessors import accessor_index
 
 
 class InterfaceExplanationError(Exception):
@@ -94,7 +95,7 @@ class InterfaceExplanationService:
                 end = int(class_row.get("end_line") or start)
             members = [
                 f"{row.get('name')}{row.get('signature') or '()'}"
-                for row in class_members(symbols, qualified)
+                for row in class_members(symbols, qualified, accessor_index(getattr(handle, "sources", None)))
             ]
         else:
             node = handle.graph.get_function_by_id(entry.get("node_id") or "")
