@@ -22,6 +22,7 @@ from collections import defaultdict
 from typing import Any
 
 from ..analysis.knowledge.api_contract import ApiContractExtractor
+from ..analysis.knowledge.public_members import class_members
 
 RULE_MAP_VERSION = 2
 
@@ -380,13 +381,9 @@ class RuleMapService:
                 symbols = handle.graph.symbols_in_file(file_path)
             except Exception:
                 symbols = []
-            prefix = qualified + "::"
             nodes = [
                 (row.get("id") or "", row.get("name") or "")
-                for row in symbols
-                if row.get("kind") == "method"
-                and (row.get("qualified_name") or "").startswith(prefix)
-                and not (row.get("name") or "").startswith("_")
+                for row in class_members(symbols, qualified)
             ]
         node_id = entry.get("node_id") or ""
         if node_id:

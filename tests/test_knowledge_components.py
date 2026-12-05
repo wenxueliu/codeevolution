@@ -331,3 +331,179 @@ def test_declared_export_that_is_an_http_handler_is_left_to_the_api_contract():
     entries = InterfaceContractExtractor(DeclaredHttpHandlerStub()).extract()
 
     assert [item["name"] for item in entries] == ["Client"]
+
+
+class JavaBoilerplateSourceStub:
+    """A Java POJO whose public surface is buried in bean boilerplate."""
+
+    def functions(self):
+        return [
+            _java_method("OrderController", "list", "List<Order> ()", "src/main/java/app/OrderController.java", 10),
+            _java_method("Order", "Order", "()", "src/main/java/app/Order.java", 5),
+            _java_method("Order", "Order", "(String id)", "src/main/java/app/Order.java", 9),
+            _java_method("Order", "getId", "String ()", "src/main/java/app/Order.java", 14),
+            _java_method("Order", "setId", "void (String id)", "src/main/java/app/Order.java", 18),
+            _java_method("Order", "isPaid", "boolean ()", "src/main/java/app/Order.java", 22),
+            _java_method("Order", "isEligibleForRefund", "boolean ()", "src/main/java/app/Order.java", 26),
+            _java_method("Order", "toString", "String ()", "src/main/java/app/Order.java", 30),
+            _java_method("Order", "hashCode", "int ()", "src/main/java/app/Order.java", 34),
+            _java_method("Order", "equals", "boolean (Object other)", "src/main/java/app/Order.java", 38),
+        ]
+
+    def caller_edges(self):
+        return []
+
+    def node_kind(self, qualified_name):
+        return "class"
+
+    def instantiation_edges(self):
+        return []
+
+    def symbols_in_file(self, file_path):
+        return [
+            {"id": "f-paid", "kind": "field", "name": "paid", "language": "java",
+             "qualified_name": f"{_java_owner('Order')}::paid", "file_path": file_path,
+             "start_line": 4, "signature": "boolean paid"},
+            {"id": "f-id", "kind": "field", "name": "id", "language": "java",
+             "qualified_name": f"{_java_owner('Order')}::id", "file_path": file_path,
+             "start_line": 3, "signature": "String id"},
+        ]
+
+
+def _java_owner(class_name):
+    return f"app::{class_name}"
+
+
+def _java_method(owner, name, signature, file_path, line):
+    return {
+        "id": f"m-{owner}-{name}-{line}",
+        "kind": "method",
+        "name": name,
+        "language": "java",
+        "visibility": "public",
+        "qualified_name": f"{_java_owner(owner)}::{name}",
+        "file_path": file_path,
+        "start_line": line,
+        "signature": signature,
+    }
+
+
+def test_java_boilerplate_is_not_a_public_interface_root():
+    entries = InterfaceContractExtractor(JavaBoilerplateSourceStub()).extract()
+
+    # Only the controller action and the business predicate survive: bean
+    # getters/setters, constructors, toString/hashCode/equals and the
+    # field-backed ``isPaid`` are compiler/IDE boilerplate.
+    assert [item["name"] for item in entries] == ["list", "isEligibleForRefund"]
+
+
+class _JavaMembers:
+    """One Java DTO: fields plus the bean surface a compiler would generate."""
+
+    FILE = "src/main/java/com/example/app/Order.java"
+    OWNER = "com.example.app::Order"
+
+    def __init__(self, language="java"):
+        self.language = language
+
+    def symbols_in_file(self, file_path):
+        def method(name, signature, line, **extra):
+            return {"id": f"m-{name}-{line}", "kind": "method", "name": name,
+                    "language": self.language, "visibility": "public",
+                    "qualified_name": f"{self.OWNER}::{name}", "file_path": file_path,
+                    "start_line": line, "signature": signature, **extra}
+
+        return [
+            {"id": "c", "kind": "class", "name": "Order", "language": self.language,
+             "qualified_name": self.OWNER, "file_path": file_path, "start_line": 1},
+            {"id": "f-paid", "kind": "field", "name": "paid", "language": self.language,
+             "qualified_name": f"{self.OWNER}::paid", "file_path": file_path,
+             "start_line": 5, "signature": "boolean paid"},
+            {"id": "f-id", "kind": "field", "name": "id", "language": self.language,
+             "qualified_name": f"{self.OWNER}::id", "file_path": file_path,
+             "start_line": 4, "signature": "String id"},
+            method("Order", "()", 7),
+            method("Order", "(String id)", 9),
+            method("getId", "String ()", 11),
+            method("setId", "void (String id)", 15),
+            method("isPaid", "boolean ()", 19),
+            method("isEligibleForRefund", "boolean ()", 23),
+            method("withNote", "Order (String note)", 27),
+            method("toString", "String ()", 31),
+            method("hashCode", "int ()", 35),
+            method("equals", "boolean (Object other)", 39),
+            method("of", "Order (String id)", 43, is_static=1),
+            method("getDaysUntil", "long (Order other)", 47, is_static=1),
+            # Cache-style service API: property-shaped names, no backing field.
+            method("setAdmin", "void (Admin admin)", 51),
+            method("getAdmin", "Admin (String username)", 55),
+        ]
+
+
+def test_java_boilerplate_members_are_not_part_of_a_class_contract():
+    from codeevolution.analysis.knowledge.public_members import class_members
+
+    members = class_members(
+        _JavaMembers().symbols_in_file(_JavaMembers.FILE), _JavaMembers.OWNER
+    )
+
+    # Constructors, field-backed bean accessors, Object methods and fluent
+    # setters are dropped; business predicates, static factories, static
+    # queries and field-less service methods such as setAdmin/getAdmin stay.
+    assert [row["name"] for row in members] == [
+        "isEligibleForRefund", "of", "getDaysUntil", "setAdmin", "getAdmin",
+    ]
+
+
+def test_non_jvm_languages_keep_property_accessors():
+    from codeevolution.analysis.knowledge.public_members import class_members
+
+    members = class_members(
+        _JavaMembers(language="python").symbols_in_file(_JavaMembers.FILE),
+        _JavaMembers.OWNER,
+    )
+
+    # ``getX``/``isX``/``withX`` and the ``Object`` protocol are a declared
+    # surface in Python/TypeScript, so the JVM boilerplate rules must not fire.
+    names = [row["name"] for row in members]
+    assert {"getId", "isPaid", "withNote", "toString", "hashCode"} <= set(names)
+
+
+def test_jvm_default_package_path_is_not_a_sample_directory():
+    from codeevolution.analysis.knowledge.interface_contract import _is_public_path
+
+    # ``com.example`` is the Spring Initializr base package, not docs noise.
+    assert _is_public_path("src/main/java/com/example/app/A.java", "java")
+    assert _is_public_path("src/main/kotlin/com/example/app/A.kt", "kotlin")
+    # Test trees are excluded by the test-path rule, not by path segments.
+    from codeevolution.analysis.knowledge.interface_contract import _is_test_path
+
+    assert _is_test_path("src/test/java/com/example/app/ATest.java")
+    assert not _is_public_path("src/main/resources/examples/demo.json", "java")
+    # Non-JVM layouts still exclude example directories.
+    assert not _is_public_path("examples/demo.py", "python")
+
+
+def test_class_contract_expansion_reuses_the_member_rule():
+    """The exported class members and ``member_count`` agree with R4.5."""
+    from codeevolution.analysis.knowledge.public_members import class_members
+
+    symbols = _JavaMembers().symbols_in_file(_JavaMembers.FILE)
+    members = class_members(symbols, _JavaMembers.OWNER)
+
+    assert all(
+        row["name"] not in {"Order", "getId", "setId", "toString", "hashCode", "equals"}
+        for row in members
+    )
+    # ``member_count`` in the knowledge section counts exactly this list.
+    assert len(members) == 5
+
+
+def test_jvm_module_name_is_the_package_not_the_build_layout():
+    from codeevolution.analysis.knowledge.interface_contract import _module_name
+
+    assert _module_name("src/main/java/com/example/auth/AuthApplication.java") == "com.example.auth"
+    assert _module_name("src/main/kotlin/com/example/app/A.kt") == "com.example.app"
+    # Non-JVM layouts keep the previous behaviour.
+    assert _module_name("src/pkg/client.py") == "pkg.client"
+    assert _module_name("pkg/__init__.py") == "pkg"

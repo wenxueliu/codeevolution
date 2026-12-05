@@ -440,6 +440,7 @@ class CrossRepoImplementation:
             # nothing and every outbound call of the SDK would be dropped.
             if not inbound:
                 from ...analysis.knowledge.interface_contract import InterfaceContractExtractor
+                from ...analysis.knowledge.public_members import class_members
 
                 for entry in InterfaceContractExtractor(reader).extract():
                     roots = [entry]
@@ -447,7 +448,6 @@ class CrossRepoImplementation:
                         # A class node has no outgoing calls edges; reach its
                         # public methods instead so SDK outbound calls stay
                         # reachable from the declared surface.
-                        prefix = entry["qualified_name"] + "::"
                         roots = [
                             {
                                 **entry,
@@ -456,10 +456,10 @@ class CrossRepoImplementation:
                                 "line": row.get("start_line") or entry["line"],
                                 "node_id": row.get("id") or "",
                             }
-                            for row in reader.symbols_in_file(entry["file_path"])
-                            if row.get("kind") == "method"
-                            and (row.get("qualified_name") or "").startswith(prefix)
-                            and not (row.get("name") or "").startswith("_")
+                            for row in class_members(
+                                reader.symbols_in_file(entry["file_path"]),
+                                entry["qualified_name"],
+                            )
                         ] or [entry]
                     for root in roots:
                         inbound.append(

@@ -3,10 +3,10 @@
 | 项目 | 内容 |
 |------|------|
 | 文档版本 | 1.0 |
-| 状态 | 已实现（`interface_contract` v2） |
+| 状态 | 已实现（`interface_contract` v3） |
 | 日期 | 2026-11-27 |
 | 能力编号 | 能力矩阵 #17 |
-| 核心代码 | `codeevolution/analysis/knowledge/interface_contract.py`、`codeevolution/application/snapshot_query_service.py`、`codeevolution/cli.py`、`codeevolution/api.py`、`web/src/pages/Knowledge.vue` |
+| 核心代码 | `codeevolution/analysis/knowledge/interface_contract.py`、`codeevolution/analysis/knowledge/public_members.py`、`codeevolution/application/snapshot_query_service.py`、`codeevolution/cli.py`、`codeevolution/api.py`、`web/src/pages/Knowledge.vue` |
 | 数据来源 | 已发布 Snapshot 中冻结的 CodeGraph（`nodes` / `edges`） |
 | 对外入口 | `knowledge --snapshot-id <id> -s interface`、`interface-contract`、`GET /api/knowledge?section=interface`、`GET /api/interface-contract/export` |
 
@@ -106,7 +106,7 @@ SDK / Library 类仓库没有 HTTP 路由、MQ 通道或定时任务，`api_cont
 设计要点：
 
 - **只读冻结图谱**：公开面是冻结 CodeGraph 的纯函数，旧快照可在读取边界重算，不重新发布。
-- **版本化**：`INTERFACE_VERSION = 2`；版本不匹配时用 `handle.graph` 重建。
+- **版本化**：`INTERFACE_VERSION = 3`；版本不匹配时用 `handle.graph` 重建。
 - **全量返回**：公开面已经是过滤后的契约，1,000 条只是安全阀，且返回 `truncated`。
 - **单一实现**：CLI 与 HTTP 导出共用 `cli.py` 的文档构造函数与 Markdown 渲染，避免漂移。
 
@@ -187,11 +187,31 @@ from .evaluator import decide_evaluator_action
 - 名字为空或以 `_` 开头 → 排除；
 - `visibility` 为 `private` / `protected` / `internal` / `module` → 排除；
 - 路径段命中 `tests`、`test`、`internal`、`examples`、`docs`、`scripts`、`build`、
-  `dist`、`node_modules` 等 → 排除；
+  `dist`、`node_modules` 等 → 排除；JVM 源码树（`src/main/java` 等）只按包路径判断，
+  `com/example/...` 是 Spring Initializr 默认基础包，不算示例目录；
 - 测试路径/文件名（`tests/`、`test_*.py`、`*.spec.ts`、`conftest.py` 等）→ 排除；
 - Vue 组件 → 排除（页面层由 `page_api_map` 负责）；
 - TypeScript / JavaScript / Go → 要求 `is_exported` 为真（这三种语言该字段可信）；
 - Python → 不依赖 `is_exported`（CodeGraph 0.9.x 对所有 Python 节点都给 0）。
+
+### R4.5 Java 样板成员不是契约
+
+Java / Kotlin / Scala 的 POJO、DTO、实体里，getter/setter、构造方法、
+`toString`/`equals`/`hashCode` 通常由 Lombok 或 IDE 生成，不承载业务语义，
+计入公开面只会制造噪声。判定在 `public_members.py` 里集中实现，被推断根、
+`member_count`、契约导出、规则地图、SDK 可达根与入口解释共用：
+
+| 成员 | 处理 | 依据 |
+|------|------|------|
+| 构造方法（方法名等于类名，或 `<init>`） | 排除 | 实例化入口不是可依赖接口 |
+| `toString` / `equals` / `hashCode` / `clone` / `wait` / `notify` 等 `Object` 协议 | 排除 | 语言内建约定 |
+| `getX()`（0 参）、`setX(v)`（1 参）、`withX(v)`（1 参） | 排除 | JavaBean / Lombok 访问器形状 |
+| `isX()` / `hasX()`（0 参）且类声明了同名字段 | 排除 | 有字段支撑的谓词即字段读取 |
+| `isX()` / `hasX()`（0 参）但类没有同名字段 | 保留 | 业务条件（如 `isEligibleForRefund()`） |
+| `getX(T other)` 等带参查询、静态工厂（`success()`、`of()`） | 保留 | 不是字段访问，是公开 API |
+
+非 JVM 语言**不套用**该规则：Python 的 `@property`、TypeScript 的 `get x()`
+就是显式声明的公开面，`__init__` 由下划线规则覆盖。
 
 ### R5 结果完整返回，禁止静默截断
 
@@ -201,9 +221,10 @@ from .evaluator import decide_evaluator_action
 
 ### R6 版本化重建
 
-`INTERFACE_VERSION` 从 1 升到 2。读取旧快照时，`SnapshotQueryService._with_interface_contract`
+`INTERFACE_VERSION` 从 1 → 2（调用图根与 HTTP 互斥）→ 3（JVM 样板成员与
+`com/example` 包路径）。读取旧快照时，`SnapshotQueryService._with_interface_contract`
 检测到版本不匹配，用**快照冻结的 CodeGraph** 重新计算公开面，不修改不可变 facts，
-也不需要重新发布快照。
+也不需要重新发布快照。因此升级不需要重跑分析。
 
 ### R7 稳定排序与去重
 
@@ -365,7 +386,7 @@ if not inbound:  # 没有 HTTP 入口的 SDK
 | `declared_by` | 声明它的包入口 `__init__.py` |
 | `caller_count` | 仓库内非测试内部调用方数量（证据，不改变 declared 结论） |
 | `internal_callers` | 前 5 个调用方（名字/文件/行） |
-| `member_count` | 类公开方法数量 |
+| `member_count` | 类公开方法数量（已剔除 JVM 样板成员，见 R4.5） |
 | `calls` | 导出文档中的直接下游调用（最多 20） |
 | `members` | 导出文档中类的公开方法（最多 50） |
 
@@ -434,6 +455,10 @@ if not inbound:  # 没有 HTTP 入口的 SDK
 - 被内部实例化的类的方法被丢弃；
 - 嵌套函数被丢弃；
 - HTTP 处理函数在 inferred / declared 两条路径都被剔除；
+- Java 构造方法、getter/setter、`toString`/`equals`/`hashCode` 与有字段支撑的
+  `isX()` 不进入公开面，而业务谓词、静态工厂与带参查询保留；
+- 非 JVM 语言的属性访问器不被误删；
+- JVM 默认包 `com/example` 不被当成示例目录；
 - 250 条结果全量序列化，`truncated=false`。
 
 `tests/test_delivery_adapters.py`：
@@ -502,7 +527,7 @@ repository_snapshot_id=ee790401-be19-44d3-9999-8e000963a634&format=markdown"
 - [x] 推断根剔除内部调用方、内部实例化类方法、嵌套函数
 - [x] HTTP 处理函数与 API 契约互斥
 - [x] 全量返回并标记 `truncated`
-- [x] 旧快照读取边界重建（v2）
+- [x] 旧快照读取边界重建（v3）
 - [x] CLI / HTTP / Web / 拓扑四条消费路径
 - [x] 中英文界面词条
 - [x] 后端全量测试与真实仓库回归

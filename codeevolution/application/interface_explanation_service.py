@@ -14,6 +14,7 @@ import json
 from datetime import datetime, timezone
 
 from .. import llm
+from ..analysis.knowledge.public_members import class_members
 
 
 class InterfaceExplanationError(Exception):
@@ -91,13 +92,9 @@ class InterfaceExplanationService:
             if class_row:
                 start = int(class_row.get("start_line") or start)
                 end = int(class_row.get("end_line") or start)
-            prefix = qualified + "::"
             members = [
                 f"{row.get('name')}{row.get('signature') or '()'}"
-                for row in symbols
-                if row.get("kind") == "method"
-                and (row.get("qualified_name") or "").startswith(prefix)
-                and not (row.get("name") or "").startswith("_")
+                for row in class_members(symbols, qualified)
             ]
         else:
             node = handle.graph.get_function_by_id(entry.get("node_id") or "")

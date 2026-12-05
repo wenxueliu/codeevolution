@@ -25,6 +25,12 @@ already consume.
    declared and the inferred surface so the two contracts never repeat the same
    symbol.
 
+4. **Boilerplate members are not contract.**  On JVM languages a class's
+   getters/setters, constructors and ``toString``/``equals``/``hashCode`` are
+   compiler or Lombok output; they are dropped from inferred roots, the member
+   count and every place a class expands its members.  See
+   ``public_members.py``.
+
 See ``design/public-interface-contract.md`` for the capability, its business
 description and the full rule set.
 """
@@ -34,14 +40,27 @@ from __future__ import annotations
 import re
 from typing import Any
 
-INTERFACE_VERSION = 2
+from .public_members import (
+    JVM_LANGUAGES,
+    class_members,
+    declared_field_names,
+    is_public_member,
+)
 
-# Path segments that never carry importable surface code.
+INTERFACE_VERSION = 3
+
+# Path segments that never carry importable surface code.  Matched against the
+# package/source path, not the Java/Kotlin source root: ``com/example/...`` is
+# the Spring Initializr default base package and must stay public.
 EXCLUDED_SEGMENTS = frozenset({
     "tests", "test", "internal", "private", "_private", "examples",
     "example", "fixtures", "docs", "benchmark", "benchmarks",
     "samples", "build", "dist", "node_modules", "scripts",
 })
+
+# JVM source roots: everything before and including them is layout, not package
+# naming, so ``src/main/java/com/example/app`` is judged from ``com`` onwards.
+_JVM_SOURCE_ROOTS = frozenset({"java", "kotlin", "scala", "groovy"})
 
 # Languages where CodeGraph's is_exported flag is trustworthy; elsewhere
 # (notably Python, where 0.9.x leaves it 0 for every node) the surface is
@@ -67,9 +86,32 @@ def _is_test_path(file_path: str) -> bool:
     return any(marker in name for marker in _TEST_FILE_MARKERS)
 
 
-def _is_public_path(file_path: str) -> bool:
-    segments = {part.lower() for part in file_path.replace("\\", "/").split("/")}
-    return not segments & EXCLUDED_SEGMENTS
+def _package_path(file_path: str) -> tuple[list[str], bool]:
+    """Path segments that carry package naming, plus whether it is a source tree.
+
+    ``src/main/java/com/example/app/A.java`` -> ``com/example/app/A.java`` for a
+    JVM source tree (``under_source_root=True``); other languages keep their
+    whole path.
+    """
+    parts = [part for part in file_path.replace("\\", "/").split("/") if part]
+    lower = [part.lower() for part in parts]
+    for index in range(len(lower) - 1, -1, -1):
+        if lower[index] in _JVM_SOURCE_ROOTS:
+            return (parts[index + 1:] or parts[index:]), True
+    return parts, False
+
+
+def _is_public_path(file_path: str, language: str = "") -> bool:
+    segments_list, under_source_root = _package_path(file_path)
+    segments = {part.lower() for part in segments_list}
+    excluded = EXCLUDED_SEGMENTS
+    if under_source_root and (language or "").lower() in JVM_LANGUAGES:
+        # ``com.example`` is the Spring Initializr default base package, so a
+        # *package* segment named ``example`` is naming, not sample code.  This
+        # only applies inside ``src/main/java``-style trees: resources such as
+        # ``resources/examples/demo.json`` stay excluded.
+        excluded = excluded - {"example", "examples", "samples"}
+    return not segments & excluded
 
 
 def _is_package_entry(file_path: str) -> bool:
@@ -83,13 +125,31 @@ def _is_package_entry(file_path: str) -> bool:
 
 
 def _module_name(file_path: str) -> str:
+    """Dotted module/package name for a source file.
+
+    JVM files use the package path (``src/main/java/com/example/app/A.java`` ->
+    ``com.example.app``) instead of the Python ``__init__.py`` convention, so the
+    contract never shows a build layout string such as
+    ``main.java.com.example.app.A.java``.
+    """
     path = file_path.replace("\\", "/")
+    parts = [part for part in path.split("/") if part]
+    lower = [part.lower() for part in parts]
+    for index in range(len(lower) - 1, -1, -1):
+        if lower[index] in _JVM_SOURCE_ROOTS:
+            package = [part for part in parts[index + 1:] if part]
+            if package:
+                package = package[:-1] if "." in package[-1] else package
+            return ".".join(package)
     if path.endswith("/__init__.py"):
         path = path[: -len("/__init__.py")]
     elif path == "__init__.py":
         path = ""
-    elif path.endswith(".py"):
-        path = path[:-3]
+    elif "." in (path.rsplit("/", 1)[-1] or ""):
+        head, _, tail = path.rpartition(".")
+        # Only strip source suffixes; a directory dotted name stays intact.
+        if tail in {"py", "ts", "tsx", "js", "jsx", "go"}:
+            path = head
     parts = [part for part in path.split("/") if part and part != "src"]
     return ".".join(parts)
 
@@ -272,6 +332,16 @@ class InterfaceContractExtractor:
                 owner = (self._get(row, "qualified_name") or "").rsplit("::", 1)[0]
                 if self._internal_instantiations(owner):
                     continue
+                field_names = declared_field_names(
+                    self._symbols_in(self._get(row, "file_path") or ""), owner
+                )
+            else:
+                owner = ""
+                field_names = set()
+            if not is_public_member(row, owner, field_names):
+                # JVM getters/setters, constructors and Object methods are
+                # boilerplate even when nothing in the repo calls them.
+                continue
             entries.append(self._entry(row, "root", None))
         return entries
 
@@ -315,12 +385,7 @@ class InterfaceContractExtractor:
             "internal_callers": callers[:5],
         }
         if kind == "class":
-            entry["member_count"] = sum(
-                1 for item in self._symbols_in(file_path)
-                if item.get("kind") == "method"
-                and (item.get("qualified_name") or "").startswith(qualified + "::")
-                and not (item.get("name") or "").startswith("_")
-            )
+            entry["member_count"] = len(class_members(self._symbols_in(file_path), qualified))
         return entry
 
     @staticmethod
@@ -341,7 +406,7 @@ class InterfaceContractExtractor:
             # The Vue surface is the component itself; setup() internals are
             # noise here (page extraction owns that layer).
             return False
-        if not _is_public_path(get(row, "file_path") or ""):
+        if not _is_public_path(get(row, "file_path") or "", get(row, "language") or ""):
             return False
         if _is_test_path(get(row, "file_path") or ""):
             return False

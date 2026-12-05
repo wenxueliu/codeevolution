@@ -6,6 +6,7 @@ import json
 
 from codeevolution.analysis.knowledge.api_contract import ApiContractExtractor
 from codeevolution.analysis.knowledge.node_rule import SnapshotNodeRuleService
+from codeevolution.analysis.knowledge.public_members import class_members
 from codeevolution.infrastructure.snapshot_bundle_resolver import (
     RepositorySnapshotHandle,
     SnapshotBundleResolver,
@@ -447,17 +448,13 @@ class SnapshotQueryService:
                         symbols = handle.graph.symbols_in_file(entry["file_path"])
                     except Exception:
                         symbols = []
-                    prefix = entry["qualified_name"] + "::"
                     members = [
                         {
                             "name": row.get("name") or "",
                             "signature": row.get("signature") or "",
                             "line": row.get("start_line") or 0,
                         }
-                        for row in symbols
-                        if row.get("kind") == "method"
-                        and (row.get("qualified_name") or "").startswith(prefix)
-                        and not (row.get("name") or "").startswith("_")
+                        for row in class_members(symbols, entry["qualified_name"])
                     ][:50]
                 entries.append(
                     {
@@ -713,13 +710,9 @@ def _entry_node_ids(handle, entry: dict) -> list[tuple[str, str]]:
             symbols = handle.graph.symbols_in_file(file_path)
         except Exception:
             symbols = []
-        prefix = qualified + "::"
         nodes.extend(
             (row.get("id") or "", row.get("name") or "")
-            for row in symbols
-            if row.get("kind") == "method"
-            and (row.get("qualified_name") or "").startswith(prefix)
-            and not (row.get("name") or "").startswith("_")
+            for row in class_members(symbols, qualified)
         )
     if entry.get("node_id"):
         nodes.append((entry["node_id"], entry.get("name") or ""))

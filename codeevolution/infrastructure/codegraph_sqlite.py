@@ -1016,14 +1016,20 @@ class SQLiteCodeGraphRepository(_SQLiteCodeGraphQueries):
         )
 
     def symbols_in_file(self, file_path: str) -> list[dict[str, Any]]:
-        """Every declared symbol in one file, including constants."""
+        """Every declared symbol in one file, including constants and fields.
+
+        Fields are included so a class's method list can be judged against the
+        properties it actually declares (``isPaid`` over field ``paid`` is a
+        bean getter, ``isEligible`` with no such field is a business rule).
+        """
         return self.query(
             """SELECT id, kind, name, qualified_name, file_path, language,
                       start_line, end_line, signature, docstring,
                       visibility, is_exported
                FROM nodes
                WHERE file_path = ?
-                 AND kind IN ('class', 'function', 'method', 'constant', 'variable')
+                 AND kind IN ('class', 'function', 'method', 'constant', 'variable',
+                              'field', 'property', 'enum_member')
                ORDER BY start_line""",
             [file_path],
         )
