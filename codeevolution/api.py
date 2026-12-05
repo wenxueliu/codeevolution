@@ -1712,26 +1712,131 @@ def _layers_config_view(config) -> dict[str, Any]:
     return payload
 
 
+def _layers_violation_rows(items) -> list[dict[str, Any]]:
+    return [
+        {
+            "source": item.source_name,
+            "source_file": item.source_file,
+            "source_layer": item.source_layer,
+            "target": item.target_name,
+            "target_file": item.target_file,
+            "target_layer": item.target_layer,
+            "call_line": item.call_line,
+        }
+        for item in items
+    ]
+
+
+def _layers_report(report: dict[str, Any], config) -> dict[str, Any]:
+    """Shape a ``LayerConfigService.check`` report for the console."""
+    return {
+        "origin": config.origin,
+        "total": report["total"],
+        "baselined": report["baseline"],
+        "new_count": len(report["new"]),
+        "groups": [
+            {
+                "from": group["from"],
+                "to": group["to"],
+                "count": group["count"],
+                "items": _layers_violation_rows(group["items"]),
+            }
+            for group in report["groups"]
+        ],
+    }
+
+
+def _layers_document_or_default(config_path: Path):
+    """Return ``(config, document, exists)`` for a repository's declaration.
+
+    The document is served verbatim when the file exists so the console editor
+    shows exactly what is on disk, including generation evidence.
+    """
+    from .analysis.knowledge.layer_config import builtin_layers_config, load_layers_config
+
+    if not config_path.exists():
+        config = builtin_layers_config()
+        return config, _layers_config_view(config), False
+    config = load_layers_config(config_path)
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        document = _layers_config_view(config)
+    return config, document, True
+
+
+def _layers_check_under(snapshot_id: str, config) -> dict[str, Any]:
+    """Check one declaration against the snapshot graph without writing files."""
+    from .application.layer_config_service import LayerConfigService
+
+    repo_path = _layers_repo_root(snapshot_id)
+    _config_path, baseline_path = _layers_paths(repo_path)
+    from .application.layer_config_service import read_baseline
+
+    with _layers_graph(snapshot_id) as handle:
+        report = LayerConfigService(handle.graph).check(config, read_baseline(baseline_path))
+    return _layers_report(report, config)
+
+
+@app.get("/api/repository-snapshots/{snapshot_id}/source")
+def api_snapshot_source(
+    snapshot_id: str,
+    path: str = Query(..., min_length=1),
+    line: int = Query(0, ge=0),
+    context: int = Query(12, ge=0, le=200),
+):
+    """Serve one manifest-listed source file so a violation can open its code.
+
+    Only files frozen into the snapshot manifest are readable, so a layer
+    violation can never turn this route into arbitrary filesystem access.
+    Without ``line`` the whole file is returned (bounded); with ``line`` a
+    window of ``context`` lines around it is returned along with the offset.
+    """
+    from .text_encoding import decode_text_bytes
+
+    try:
+        handle = get_snapshot_query_service().open(snapshot_id)
+    except KeyError as error:
+        raise HTTPException(404, "repository snapshot not found") from error
+    except RuntimeError as error:
+        raise HTTPException(410 if str(error) == "snapshot_gone" else 409, str(error)) from error
+    with handle:
+        raw = handle.sources.read_bytes(path)
+    if raw is None:
+        raise HTTPException(404, "source file is not part of this snapshot")
+    text, encoding = decode_text_bytes(raw)
+    lines = text.splitlines()
+    start, end = 1, len(lines)
+    if line:
+        edge = max(context, 1)
+        start = max(1, line - edge)
+        end = min(len(lines), line + edge)
+        window = lines[start - 1 : end]
+    else:
+        window = lines[:2000]
+        end = min(len(lines), 2000)
+    return {
+        "snapshot_id": snapshot_id,
+        "path": path,
+        "encoding": encoding,
+        "total_lines": len(lines),
+        "start_line": start,
+        "end_line": end,
+        "truncated": end < len(lines),
+        "content": "\n".join(window),
+    }
+
+
 @app.get("/api/repository-snapshots/{snapshot_id}/layers")
 def api_get_layers(snapshot_id: str):
     """Read the declaration the snapshot's repository owns, or the built-in default."""
-    from .analysis.knowledge.layer_config import builtin_layers_config, load_layers_config
     from .application.layer_config_service import read_baseline
 
     repo_path = _layers_repo_root(snapshot_id)
     config_path, baseline_path = _layers_paths(repo_path)
-    exists = config_path.exists()
-    if exists:
-        try:
-            config = load_layers_config(config_path)
-            # Serve the file verbatim so the editor shows exactly what is on
-            # disk, including the generation evidence a regeneration wrote.
-            document = json.loads(config_path.read_text(encoding="utf-8"))
-        except ValueError as error:
-            raise HTTPException(400, str(error))
-    else:
-        config = builtin_layers_config()
-        document = _layers_config_view(config)
+    try:
+        config, document, exists = _layers_document_or_default(config_path)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
     return {
         "snapshot_id": snapshot_id,
         "repo_path": str(repo_path),
@@ -1739,7 +1844,7 @@ def api_get_layers(snapshot_id: str):
         "baseline_path": str(baseline_path),
         "exists": exists,
         "baseline_pairs": len(read_baseline(baseline_path)),
-        "config": document if isinstance(document, dict) else _layers_config_view(config),
+        "config": document,
     }
 
 
@@ -1748,8 +1853,13 @@ class LayersWriteRequest(BaseModel):
 
 
 @app.put("/api/repository-snapshots/{snapshot_id}/layers")
-def api_put_layers(snapshot_id: str, request: LayersWriteRequest):
-    """Validate and persist an edited declaration, keeping generation metadata."""
+def api_put_layers(snapshot_id: str, request: LayersWriteRequest, check: bool = Query(True)):
+    """Validate and persist an edited declaration, keeping generation metadata.
+
+    Saving immediately re-checks the new declaration against the snapshot graph
+    (``check=false`` skips it) so the console can show the effect of an edit
+    without a second round-trip or a re-analysis.
+    """
     from .analysis.knowledge.layer_config import LayerConfig
 
     repo_path = _layers_repo_root(snapshot_id)
@@ -1765,7 +1875,14 @@ def api_put_layers(snapshot_id: str, request: LayersWriteRequest):
     payload["layers"] = config.to_dict()["layers"]
     payload["rules"] = config.to_dict()["rules"]
     _write_layers_file(config_path, payload)
-    return {"ok": True, "config_path": str(config_path), "config": _layers_config_view(config)}
+    result: dict[str, Any] = {
+        "ok": True,
+        "config_path": str(config_path),
+        "config": _layers_config_view(config),
+    }
+    if check:
+        result["check"] = _layers_check_under(snapshot_id, config)
+    return result
 
 
 @app.post("/api/repository-snapshots/{snapshot_id}/layers/init")
@@ -1789,88 +1906,65 @@ class LayersCheckRequest(BaseModel):
 @app.post("/api/repository-snapshots/{snapshot_id}/layers/check")
 def api_check_layers(snapshot_id: str, request: LayersCheckRequest | None = None):
     """Check the snapshot graph against the saved declaration or an unsaved draft."""
-    from .analysis.knowledge.layer_config import (
-        LayerConfig,
-        builtin_layers_config,
-        load_layers_config,
-    )
-    from .application.layer_config_service import LayerConfigService, read_baseline
+    from .analysis.knowledge.layer_config import LayerConfig
 
     repo_path = _layers_repo_root(snapshot_id)
     config_path, baseline_path = _layers_paths(repo_path)
     try:
         if request and request.config:
             config = LayerConfig.from_dict(request.config, origin="draft")
-        elif config_path.exists():
-            config = load_layers_config(config_path)
         else:
-            config = builtin_layers_config()
+            config, _document, _exists = _layers_document_or_default(config_path)
     except ValueError as error:
         raise HTTPException(400, str(error))
-
-    with _layers_graph(snapshot_id) as handle:
-        report = LayerConfigService(handle.graph).check(config, read_baseline(baseline_path))
-
-    def rows(items):
-        return [
-            {
-                "source": item.source_name,
-                "source_file": item.source_file,
-                "source_layer": item.source_layer,
-                "target": item.target_name,
-                "target_file": item.target_file,
-                "target_layer": item.target_layer,
-                "call_line": item.call_line,
-            }
-            for item in items
-        ]
-
-    return {
-        "origin": config.origin,
-        "total": report["total"],
-        "baselined": report["baseline"],
-        "new_count": len(report["new"]),
-        "groups": [
-            {
-                "from": group["from"],
-                "to": group["to"],
-                "count": group["count"],
-                "items": rows(group["items"]),
-            }
-            for group in report["groups"]
-        ],
-    }
+    return _layers_check_under(snapshot_id, config)
 
 
 class LayersBaselineRequest(BaseModel):
     config: dict[str, Any] | None = None
+    pairs: list[list[str]] | None = None
+    remove: list[list[str]] | None = None
 
 
 @app.post("/api/repository-snapshots/{snapshot_id}/layers/baseline")
 def api_baseline_layers(snapshot_id: str, request: LayersBaselineRequest | None = None):
-    """Accept every current violation into the baseline so only new ones fail."""
-    from .analysis.knowledge.layer_config import (
-        LayerConfig,
-        builtin_layers_config,
-        load_layers_config,
+    """Accept violations into the baseline, or remove explicit pairs from it.
+
+    With no ``pairs`` every current violation is grandfathered; ``pairs`` adds
+    exactly those ``[source_file, target_file]`` entries and ``remove`` drops
+    them again, so the console can grandfather one row at a time.
+    """
+    from .analysis.knowledge.layer_config import LayerConfig
+    from .application.layer_config_service import (
+        LayerConfigService,
+        read_baseline,
+        write_baseline,
+        write_baseline_pairs,
     )
-    from .application.layer_config_service import LayerConfigService, read_baseline, write_baseline
+
+    if request and request.pairs is not None and request.remove is not None:
+        raise HTTPException(400, "pairs and remove are mutually exclusive")
 
     repo_path = _layers_repo_root(snapshot_id)
     config_path, baseline_path = _layers_paths(repo_path)
     try:
         if request and request.config:
             config = LayerConfig.from_dict(request.config, origin="draft")
-        elif config_path.exists():
-            config = load_layers_config(config_path)
         else:
-            config = builtin_layers_config()
+            config, _document, _exists = _layers_document_or_default(config_path)
     except ValueError as error:
         raise HTTPException(400, str(error))
 
-    with _layers_graph(snapshot_id) as handle:
-        report = LayerConfigService(handle.graph).check(config, read_baseline(baseline_path))
-    count = write_baseline(baseline_path, report["known"] + report["new"])
+    if request and request.pairs is not None:
+        entries = [tuple(pair) for pair in request.pairs if len(pair) == 2]
+        count = write_baseline_pairs(baseline_path, {*read_baseline(baseline_path), *entries})
+    elif request and request.remove is not None:
+        entries = [tuple(pair) for pair in request.remove if len(pair) == 2]
+        count = write_baseline_pairs(baseline_path, set(read_baseline(baseline_path)) - set(entries))
+    else:
+        with _layers_graph(snapshot_id) as handle:
+            report = LayerConfigService(handle.graph).check(config, read_baseline(baseline_path))
+        count = write_baseline(baseline_path, report["known"] + report["new"])
     return {"ok": True, "baseline_path": str(baseline_path), "pairs": count}
 
 

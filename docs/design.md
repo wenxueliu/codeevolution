@@ -178,10 +178,20 @@ codeevolution/
 
 Web 知识中心的「分层违规」分区内嵌「分层规则」面板：每个仓库一份声明，面板随当前
 Snapshot 所属仓库定位 `<repo>/.codeevolution/layers.json`，提供在线查看、编辑、重新
-生成、检查和写基线。检查与生成针对该 Snapshot 的冻结代码图执行，因此预览结果与页面上
-列出的违规同源；保存声明后需重新分析生成新 Snapshot 才会改变已发布事实。接口为
+生成、检查和写基线。面板默认是**结构化编辑器**（`分层` / `规则` / `依赖方向` 三块：
+层与 glob 的增删改名、`strict` 开关、`ignore` 勾选，以及来源×目标的允许/禁止矩阵），
+并保留一个 `JSON` 视图用于整份粘贴与格式化；两种视图共用同一份草稿，切换不丢修改。
+检查结果里的每一行都带行内操作：「允许该方向」把该依赖方向写进 `rules.allow` 并立即
+重跑检查；「加入基线」只把这一对文件写进 `layers.baseline.json`；「查看源码」调用
+`GET /api/repository-snapshots/{snapshot_id}/source` 打开该调用行附近的快照源码
+（只读 manifest 内文件，天然受限）。检查与生成针对该 Snapshot 的冻结代码图执行，
+因此预览结果与页面上列出的违规同源；保存声明后需重新分析生成新 Snapshot 才会改变
+已发布事实。保存本身会顺带回传一次即时检查结果（`check=false` 可跳过），所以编辑后
+不必再点一次「检查」。接口为
 `GET|PUT /api/repository-snapshots/{snapshot_id}/layers`、
-`POST /api/repository-snapshots/{snapshot_id}/layers/{init,check,baseline}`。
+`POST /api/repository-snapshots/{snapshot_id}/layers/{init,check,baseline}`
+（baseline 额外接受 `pairs` / `remove` 单对增删）与
+`GET /api/repository-snapshots/{snapshot_id}/source`。
 分析发布时读取仓库声明并写入 facts，声明内容的摘要并入 `rules_digest`，声明变化会产生
 新 Snapshot。
 

@@ -56,6 +56,30 @@ describe('web internationalization', () => {
     expect(t('保存 Agent 设置')).toBe('保存 Agent 设置')
   })
 
+  it('translates the structured layer editor', () => {
+    setLocale('en')
+    expect(t('结构化')).toBe('Editor')
+    expect(t('依赖方向')).toBe('Dependency directions')
+    expect(t('允许')).toBe('Allow')
+    expect(t('禁止')).toBe('Deny')
+    expect(t('默认')).toBe('Default')
+    expect(t('严格模式')).toBe('Strict mode')
+    expect(t('忽略层')).toBe('Ignored layers')
+    expect(t('添加层')).toBe('Add layer')
+    expect(t('删除层')).toBe('Delete layer')
+    expect(t('查看源码')).toBe('View source')
+    expect(t('加入基线')).toBe('Baseline')
+    expect(t('允许该方向')).toBe('Allow this direction')
+    expect(t('{count} 层 · {pairs} 个方向', { count: 2, pairs: 3 })).toBe('2 layer(s) · 3 direction(s)')
+    expect(t('声明已保存并重新检查：{count} 条新增违规', { count: 4 }))
+      .toBe('Declaration saved and re-checked: 4 new violation(s)')
+    expect(t('已加入基线：{count} 对', { count: 2 })).toBe('Added to baseline: 2 pair(s)')
+
+    setLocale('zh')
+    expect(t('结构化')).toBe('结构化')
+    expect(t('依赖方向')).toBe('依赖方向')
+  })
+
   it('persists the selected locale for the next browser session', () => {
     setLocale('en')
     expect(window.localStorage.getItem('codeevolution:locale')).toBe('en')

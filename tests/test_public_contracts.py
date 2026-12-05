@@ -186,6 +186,7 @@ def test_openapi_path_snapshot():
         "/api/repository-snapshots/{snapshot_id}/layers/check",
         "/api/repository-snapshots/{snapshot_id}/layers/init",
         "/api/repository-snapshots/{snapshot_id}/metadata",
+        "/api/repository-snapshots/{snapshot_id}/source",
         "/api/rule-map",
         "/api/rule-map/atoms",
         "/api/rule-map/conflicts/{conflict_id}",

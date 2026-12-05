@@ -99,7 +99,7 @@ codeevolution web                    # http://0.0.0.0:8765
 | 2 | ADR 生成与导出 | x | x | x | | | `adr gen --commit HEAD` / `adr export <draft-id>` |
 | 3 | 模块拓扑 | | x | x | | | `knowledge --snapshot-id <id> -s modules` |
 | 4 | 核心实体 (PageRank) | | x | x | | | `knowledge --snapshot-id <id> -s entities` |
-| 5 | 分层违规 | | x | | | | `knowledge --snapshot-id <id> -s layers` |
+| 5 | 分层违规 | | x | | | | `knowledge --snapshot-id <id> -s layers`；Web「分层违规」分区内可视化增删分层、勾选依赖方向、行内允许/加入基线/查看源码 |
 | 6 | 配置消费图 | | | | | x | `knowledge --snapshot-id <id> -s config` |
 | 7 | 外部依赖清单 | | x | | | x | `knowledge --snapshot-id <id> -s deps` |
 | 8 | 权限模型 | | x | | | x | `knowledge --snapshot-id <id> -s auth` |

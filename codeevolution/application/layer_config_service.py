@@ -307,7 +307,12 @@ def read_baseline(path: str | Path) -> frozenset[tuple[str, str]]:
 
 
 def write_baseline(path: str | Path, violations: Iterable[LayerViolation]) -> int:
-    pairs = sorted({(item.source_file, item.target_file) for item in violations})
+    return write_baseline_pairs(path, {(item.source_file, item.target_file) for item in violations})
+
+
+def write_baseline_pairs(path: str | Path, pairs: Iterable[tuple[str, str]]) -> int:
+    """Persist an explicit set of grandfathered ``(source_file, target_file)`` pairs."""
+    pairs = sorted(set(pairs))
     payload = {
         "version": BASELINE_VERSION,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -325,4 +330,5 @@ __all__ = [
     "LayerConfigService",
     "read_baseline",
     "write_baseline",
+    "write_baseline_pairs",
 ]
