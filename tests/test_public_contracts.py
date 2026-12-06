@@ -181,6 +181,8 @@ def test_openapi_path_snapshot():
         "/api/repository-members/{member_id}",
         "/api/repository-members/{member_id}/snapshots",
         "/api/repository-snapshots/{snapshot_id}",
+        "/api/repository-snapshots/{snapshot_id}/interface-policy",
+        "/api/repository-snapshots/{snapshot_id}/interface-policy/defaults",
         "/api/repository-snapshots/{snapshot_id}/layers",
         "/api/repository-snapshots/{snapshot_id}/layers/baseline",
         "/api/repository-snapshots/{snapshot_id}/layers/check",

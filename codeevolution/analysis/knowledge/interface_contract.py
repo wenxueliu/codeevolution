@@ -40,6 +40,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .interface_policy import (
+    DEFAULT_EXCLUDED_SEGMENTS,
+    InterfacePolicy,
+    builtin_policy,
+)
 from .public_members import (
     JVM_LANGUAGES,
     class_members,
@@ -48,16 +53,12 @@ from .public_members import (
 )
 from .python_accessors import accessor_index
 
-INTERFACE_VERSION = 4
+INTERFACE_VERSION = 5
 
-# Path segments that never carry importable surface code.  Matched against the
-# package/source path, not the Java/Kotlin source root: ``com/example/...`` is
-# the Spring Initializr default base package and must stay public.
-EXCLUDED_SEGMENTS = frozenset({
-    "tests", "test", "internal", "private", "_private", "examples",
-    "example", "fixtures", "docs", "benchmark", "benchmarks",
-    "samples", "build", "dist", "node_modules", "scripts",
-})
+# Path segments that never carry importable surface code.  This is the built-in
+# default; a repository can override it in ``.codeevolution/interface.json``
+# (see interface_policy.py) so the rule is visible and editable, not a black box.
+EXCLUDED_SEGMENTS = frozenset(DEFAULT_EXCLUDED_SEGMENTS)
 
 # JVM source roots: everything before and including them is layout, not package
 # naming, so ``src/main/java/com/example/app`` is judged from ``com`` onwards.
@@ -102,17 +103,23 @@ def _package_path(file_path: str) -> tuple[list[str], bool]:
     return parts, False
 
 
-def _is_public_path(file_path: str, language: str = "") -> bool:
-    segments_list, under_source_root = _package_path(file_path)
-    segments = {part.lower() for part in segments_list}
-    excluded = EXCLUDED_SEGMENTS
-    if under_source_root and (language or "").lower() in JVM_LANGUAGES:
+def _is_public_path(
+    file_path: str, language: str = "", policy: InterfacePolicy | None = None
+) -> bool:
+    """Whether the path may carry public surface, per the repository policy."""
+    active = policy or builtin_policy()
+    segments_list, _under_source_root = _package_path(file_path)
+    excluded = set(active.excluded_segments)
+    if (
+        _under_source_root
+        and (language or "").lower() in active.jvm_languages
+    ):
         # ``com.example`` is the Spring Initializr default base package, so a
         # *package* segment named ``example`` is naming, not sample code.  This
         # only applies inside ``src/main/java``-style trees: resources such as
         # ``resources/examples/demo.json`` stay excluded.
-        excluded = excluded - {"example", "examples", "samples"}
-    return not segments & excluded
+        excluded -= {"example", "examples", "samples"}
+    return not {part.lower() for part in segments_list} & excluded
 
 
 def _is_package_entry(file_path: str) -> bool:
@@ -192,7 +199,9 @@ def _module_candidates(entry_path: str, module: str) -> list[str]:
 
 
 class InterfaceContractExtractor:
-    def __init__(self, source: Any, sources: Any = None):
+    def __init__(
+        self, source: Any, sources: Any = None, policy: InterfacePolicy | None = None
+    ):
         # Callable fallback keeps the composable-step protocol used by the
         # other knowledge extractors.
         self.source = source
@@ -201,6 +210,9 @@ class InterfaceContractExtractor:
         # object with ``read_text``).  Without it Python properties simply stay
         # part of the surface, never the reverse.
         self.accessors = accessor_index(sources)
+        # The exclusion policy is repository data (``.codeevolution/interface.json``)
+        # so it can be inspected and edited instead of being a hardcoded table.
+        self.policy = policy or builtin_policy()
         self._callers: dict[str, list[dict[str, Any]]] = {}
         self._instantiators: dict[str, list[dict[str, Any]]] = {}
         self._symbols: dict[str, list[dict[str, Any]]] = {}
@@ -325,7 +337,7 @@ class InterfaceContractExtractor:
     def _inferred_entries(self) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
         for row in self.source.functions():
-            if not self._keep(row):
+            if not self._keep(row, self.policy):
                 continue
             if self._is_nested(row):
                 continue
@@ -344,7 +356,9 @@ class InterfaceContractExtractor:
             else:
                 owner = ""
                 field_names = set()
-            if not is_public_member(row, owner, field_names, self.accessors):
+            if not is_public_member(
+                row, owner, field_names, self.accessors, self.policy
+            ):
                 # JVM getters/setters, constructors and Object methods are
                 # boilerplate even when nothing in the repo calls them.
                 continue
@@ -392,7 +406,9 @@ class InterfaceContractExtractor:
         }
         if kind == "class":
             entry["member_count"] = len(
-                class_members(self._symbols_in(file_path), qualified, self.accessors)
+                class_members(
+                    self._symbols_in(file_path), qualified, self.accessors, self.policy
+                )
             )
         return entry
 
@@ -403,7 +419,7 @@ class InterfaceContractExtractor:
         return getattr(row, key, default)
 
     @staticmethod
-    def _keep(row: Any) -> bool:
+    def _keep(row: Any, policy: InterfacePolicy | None = None) -> bool:
         get = InterfaceContractExtractor._get
         name = get(row, "name") or ""
         if not name or name.startswith("_") or get(row, "is_test"):
@@ -414,7 +430,9 @@ class InterfaceContractExtractor:
             # The Vue surface is the component itself; setup() internals are
             # noise here (page extraction owns that layer).
             return False
-        if not _is_public_path(get(row, "file_path") or "", get(row, "language") or ""):
+        if not _is_public_path(
+            get(row, "file_path") or "", get(row, "language") or "", policy
+        ):
             return False
         if _is_test_path(get(row, "file_path") or ""):
             return False

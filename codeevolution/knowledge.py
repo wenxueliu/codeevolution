@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import networkx as nx
 
@@ -108,7 +109,15 @@ class KnowledgeExtractor:
     def extract_external_dependencies(self) -> list[dict]:
         return self._dependencies.extract()
 
-    def extract_interface_contract(self) -> list[dict]:
+    def extract_interface_contract(self, policy: Any = None) -> list[dict]:
+        """Public surface under the repository's exclusion policy.
+
+        ``policy`` is the declaration frozen into the snapshot (or the built-in
+        default).  It is applied per call so one extractor instance can serve
+        both published and rebuilt snapshots.
+        """
+        if policy is not None:
+            self._interface.policy = policy
         return self._interface.extract()
 
     def extract_authorization_model(self) -> list[dict]:

@@ -1040,6 +1040,7 @@
         </template>
 
         <template v-else-if="activeSection === 'interface_contract'">
+          <InterfacePolicy :snapshot-id="snapshotId" />
           <div class="interface-heading">
             <p class="muted">{{ t('公开接口 = 显式导出（包入口 __init__）+ 无内部调用方的可达根；已由 API 契约覆盖的 HTTP 端点不重复列出；Java 的 getter/setter、构造方法与 toString/equals/hashCode 不计入。') }}</p>
             <button class="secondary sm" data-testid="interface-contract-export" :disabled="exporting || !snapshotId" @click="exportInterfaceContract">{{ exporting ? t('导出中...') : t('导出公开接口契约') }}</button>
@@ -1286,6 +1287,7 @@
 import UiState from '../components/UiState.vue'
 import CallChainTree from '../components/CallChainTree.vue'
 import LayerRules from '../components/LayerRules.vue'
+import InterfacePolicy from '../components/InterfacePolicy.vue'
 import RuleMap from '../components/RuleMap.vue'
 import TopologyGraph from '../components/TopologyGraph.vue'
 import { locale, t } from '../i18n.js'
@@ -1350,7 +1352,7 @@ const ADR_COMMIT_STAGE_LABELS = Object.freeze({
 })
 
 export default {
-  components: { UiState, CallChainTree, LayerRules, RuleMap, TopologyGraph },
+  components: { UiState, CallChainTree, LayerRules, InterfacePolicy, RuleMap, TopologyGraph },
   props: { repoName: String },
   data() {
     // With createWebHashHistory the route query is part of the hash

@@ -36,6 +36,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from .interface_policy import DEFAULT_ACCESSOR_PREFIXES
+
 # The judgement itself lives in the repository's declaration
 # (``interface_policy.py``) so it can be inspected and edited instead of being a
 # black box.  The constants below are only the built-in default policy, which
@@ -51,6 +53,9 @@ OBJECT_METHOD_NAMES = frozenset({
 FIELD_KINDS = frozenset({"field", "property", "variable", "constant", "enum_member"})
 
 _PARAMS = re.compile(r"\((?P<params>.*)\)\s*$", re.S)
+_DEFAULT_PREFIX_PATTERN = re.compile(
+    r"^(?:" + "|".join(DEFAULT_ACCESSOR_PREFIXES) + r")(?=[A-Z_])(\w*)$"
+)
 
 
 def field(row: Any, key: str, default: Any = None) -> Any:
@@ -125,16 +130,23 @@ def is_constructor(row: Any, owner: str | None = None) -> bool:
     return bool(declared) and name == declared
 
 
-def is_object_protocol(row: Any) -> bool:
+def is_object_protocol(row: Any, policy: Any = None) -> bool:
     """``toString``/``equals``/``hashCode`` and their siblings."""
-    return (field(row, "name") or "").strip() in OBJECT_METHOD_NAMES
+    names = (
+        policy.object_method_set() if policy is not None else OBJECT_METHOD_NAMES
+    )
+    return (field(row, "name") or "").strip() in names
 
 
-def _field_suffix(name: str, prefixes: tuple[str, ...]) -> str | None:
-    for prefix in prefixes:
-        if name.startswith(prefix) and len(name) > len(prefix) and name[len(prefix)].isupper():
-            return name[len(prefix):]
-    return None
+def _field_suffix(name: str, policy: Any = None) -> str | None:
+    """``getTotal`` -> ``Total`` using the policy's configured prefixes."""
+    pattern = (
+        policy.prefix_regex() if policy is not None else _DEFAULT_PREFIX_PATTERN
+    )
+    if pattern is None:
+        return None
+    match = pattern.match(name)
+    return match.group(1) if match else None
 
 
 def _matches_field(suffix: str, field_names: Iterable[str]) -> bool:
@@ -145,7 +157,9 @@ def _matches_field(suffix: str, field_names: Iterable[str]) -> bool:
     return bool(candidates & lowered)
 
 
-def is_accessor(row: Any, field_names: Iterable[str] | None = None) -> bool:
+def is_accessor(
+    row: Any, field_names: Iterable[str] | None = None, policy: Any = None
+) -> bool:
     """A bean accessor: a property-shaped name *plus* a matching field.
 
     Name shape alone is not enough.  Service classes legitimately expose
@@ -165,23 +179,23 @@ def is_accessor(row: Any, field_names: Iterable[str] | None = None) -> bool:
     name = (field(row, "name") or "").strip()
     if not name:
         return False
-    suffix = (
-        _field_suffix(name, ("get", "set", "with"))
-        or _field_suffix(name, ("is", "has"))
-    )
+    suffix = _field_suffix(name, policy)
     if suffix is None:
         return False
     params = _param_count(field(row, "signature"))
-    getter = name.startswith("get") and params == 0
-    setter = name.startswith("set") and params == 1
-    predicate = (name.startswith("is") or name.startswith("has")) and params == 0
-    fluent = name.startswith("with") and params == 1
-    if not (getter or setter or predicate or fluent):
+    prefixes = policy.accessor_prefixes if policy is not None else DEFAULT_ACCESSOR_PREFIXES
+    getters = tuple(p for p in prefixes if p in {"get", "is", "has", "with"})
+    setters = tuple(p for p in prefixes if p in {"set", "with"})
+    getter = name.startswith(getters) and params == 0
+    setter = name.startswith(setters) and params == 1
+    if not (getter or setter):
         return False
+    # A getter-shaped predicate needs the backing field; a setter-shaped method
+    # needs a one-argument call.  Either way the field evidence below decides.
     return _matches_field(suffix, field_names or ())
 
 
-def is_fluent_setter(row: Any, owner: str | None = None) -> bool:
+def is_fluent_setter(row: Any, owner: str | None = None, policy: Any = None) -> bool:
     """``Type withX(...)`` returning the declaring type.
 
     Only the ``with...`` convention counts.  Static factories such as
@@ -194,9 +208,12 @@ def is_fluent_setter(row: Any, owner: str | None = None) -> bool:
         return False
     if field(row, "is_static"):
         return False
+    prefixes = policy.accessor_prefixes if policy is not None else DEFAULT_ACCESSOR_PREFIXES
+    if "with" not in prefixes:
+        return False
     if not name.startswith("with") or not name[4:5].isupper():
         return False
-    if is_object_protocol(row):
+    if is_object_protocol(row, policy):
         return False
     if not _params(field(row, "signature")):
         return False
@@ -208,26 +225,31 @@ def is_boilerplate_member(
     owner: str | None = None,
     field_names: Iterable[str] | None = None,
     accessors: Any = None,
+    policy: Any = None,
 ) -> bool:
     """True when a class member is compiler/IDE boilerplate, not contract."""
     language = (field(row, "language") or "").strip().lower()
-    if language == "python":
+    if policy is not None and policy.uses_source_evidence(language):
         # Python has no field nodes and CodeGraph keeps no decorators, so the
         # evidence comes from the frozen source (see python_accessors.py).
         return bool(accessors is not None and accessors.is_boilerplate(row, owner))
-    if language not in BOILERPLATE_ACCESSOR_LANGUAGES:
+    if policy is not None and not policy.is_accessor_language(language):
         return False
+    if policy is None and language not in BOILERPLATE_ACCESSOR_LANGUAGES:
+        return False
+    if policy is None and language == "python":
+        return bool(accessors is not None and accessors.is_boilerplate(row, owner))
     if (field(row, "kind") or "").strip().lower() not in {"method", "constructor"}:
         # Top-level Kotlin/Scala functions named ``getX`` are real functions;
         # accessors and object methods only exist inside a declaring type.
         return False
     if is_constructor(row, owner):
         return True
-    if is_object_protocol(row):
+    if is_object_protocol(row, policy):
         return True
-    if is_accessor(row, field_names):
+    if is_accessor(row, field_names, policy):
         return True
-    return is_fluent_setter(row, owner)
+    return is_fluent_setter(row, owner, policy)
 
 
 def is_public_member(
@@ -235,6 +257,7 @@ def is_public_member(
     owner: str | None = None,
     field_names: Iterable[str] | None = None,
     accessors: Any = None,
+    policy: Any = None,
 ) -> bool:
     """A class member worth showing as part of the class's public contract.
 
@@ -248,7 +271,7 @@ def is_public_member(
         return False
     if (field(row, "visibility") or "").strip().lower() in {"private", "protected", "internal"}:
         return False
-    return not is_boilerplate_member(row, owner, field_names, accessors)
+    return not is_boilerplate_member(row, owner, field_names, accessors, policy)
 
 
 def declared_field_names(symbols: Iterable[Any], class_qualified_name: str) -> set[str]:
@@ -265,7 +288,10 @@ def declared_field_names(symbols: Iterable[Any], class_qualified_name: str) -> s
 
 
 def class_members(
-    symbols: Iterable[Any], class_qualified_name: str, accessors: Any = None
+    symbols: Iterable[Any],
+    class_qualified_name: str,
+    accessors: Any = None,
+    policy: Any = None,
 ) -> list[Any]:
     """Methods declared directly by one class that belong to its contract.
 
@@ -283,5 +309,5 @@ def class_members(
         row for row in rows
         if (field(row, "qualified_name") or "").startswith(prefix)
         and (field(row, "kind") or "").strip().lower() == "method"
-        and is_public_member(row, owner, field_names, accessors)
+        and is_public_member(row, owner, field_names, accessors, policy)
     ]

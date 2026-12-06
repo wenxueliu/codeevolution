@@ -589,3 +589,51 @@ def test_cross_service_rule_route(monkeypatch):
 
     assert payload["view_id"] == "view-1"
     assert payload["summary"]["edges"] == 1
+
+
+def test_interface_policy_routes_expose_and_save_the_declaration(tmp_path, monkeypatch):
+    from codeevolution.analysis.knowledge import interface_policy
+
+    monkeypatch.setattr(
+        api, "_layers_repo_root", lambda snapshot_id: tmp_path
+    )
+    monkeypatch.setattr(
+        api, "_interface_policy_preview",
+        lambda snapshot_id, policy: {"entry_count": 3, "file_count": 2, "entries": [], "truncated": False},
+    )
+    monkeypatch.setattr(
+        api,
+        "get_snapshot_store",
+        lambda: SimpleNamespace(get_snapshot=lambda _id: SimpleNamespace(facts={})),
+    )
+
+    with TestClient(create_app({"snapshot_query_service": object()})) as client:
+        read = client.get("/api/repository-snapshots/snap-1/interface-policy")
+        defaults = client.get("/api/repository-snapshots/snap-1/interface-policy/defaults")
+
+        assert read.status_code == 200
+        body = read.json()
+        assert body["exists"] is False
+        assert body["config_path"].endswith(".codeevolution/interface.json")
+        assert "excluded_segments" in body["policy"]
+
+        assert defaults.status_code == 200
+        assert "toString" in defaults.json()["policy"]["object_methods"]
+
+        draft = dict(body["policy"])
+        draft["excluded_segments"] = [*draft["excluded_segments"], "vendor"]
+        saved = client.put(
+            "/api/repository-snapshots/snap-1/interface-policy",
+            json={"policy": draft, "preview": False},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["saved"] is True
+        assert saved.json()["preview"]["entry_count"] == 3
+        assert (tmp_path / ".codeevolution" / "interface.json").is_file()
+
+        # Invalid declarations are rejected instead of silently accepted.
+        rejected = client.put(
+            "/api/repository-snapshots/snap-1/interface-policy",
+            json={"policy": {"excluded_segments": {"bad": 1}}, "preview": True},
+        )
+        assert rejected.status_code == 400

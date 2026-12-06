@@ -254,9 +254,19 @@ class SnapshotQueryService:
         so snapshots published before this extractor existed are projected at
         the read boundary without touching the immutable facts."""
         from codeevolution.analysis.knowledge.interface_contract import INTERFACE_VERSION
+        from codeevolution.analysis.knowledge.interface_policy import (
+            InterfacePolicy,
+            builtin_policy,
+        )
 
+        policy = self._interface_policy(facts)
+        signature = _policy_signature(policy)
         existing = facts.get("interface_contract")
-        if isinstance(existing, dict) and existing.get("version") == INTERFACE_VERSION:
+        if (
+            isinstance(existing, dict)
+            and existing.get("version") == INTERFACE_VERSION
+            and existing.get("policy_digest") == signature
+        ):
             return facts
         from codeevolution.knowledge import KnowledgeExtractor
 
@@ -265,11 +275,34 @@ class SnapshotQueryService:
             # handle.sources is the frozen source inventory, so Python
             # @property/accessor evidence is reproducible without the checkout.
             interface = KnowledgeExtractor._serialize_interface(
-                extractor.extract_interface_contract()
+                extractor.extract_interface_contract(policy)
             )
+            interface["policy_digest"] = signature
+            interface["policy"] = policy.to_dict()
         except Exception:
             return facts
         return {**facts, "interface_contract": interface}
+
+    def _interface_policy(self, facts: dict):
+        """The exclusion policy that governs this snapshot's public surface.
+
+        The declaration is frozen into ``facts`` at analysis time, so historical
+        reads stay deterministic after the checkout is gone or the file is
+        edited.  Snapshots published before the policy existed fall back to the
+        built-in default, which is exactly the previously hardcoded rule.
+        """
+        from codeevolution.analysis.knowledge.interface_policy import (
+            InterfacePolicy,
+            builtin_policy,
+        )
+
+        frozen = facts.get("interface_policy")
+        if isinstance(frozen, dict):
+            try:
+                return InterfacePolicy.from_dict(frozen, origin="snapshot")
+            except ValueError:
+                return builtin_policy()
+        return builtin_policy()
 
     @staticmethod
     def _taxonomy_stats(stored: dict | None, modules: list[dict]) -> dict:
@@ -820,3 +853,11 @@ def _interface_entry_details(
         "business_rules": deduped_rules,
         "explanation_status": status,
     }
+
+
+def _policy_signature(policy) -> str:
+    """Stable digest of an interface policy, used to detect stale facts."""
+    import hashlib
+
+    body = json.dumps(policy.to_dict(), sort_keys=True, ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(body.encode()).hexdigest()

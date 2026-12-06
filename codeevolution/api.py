@@ -1968,6 +1968,129 @@ def api_baseline_layers(snapshot_id: str, request: LayersBaselineRequest | None 
     return {"ok": True, "baseline_path": str(baseline_path), "pairs": count}
 
 
+# --- Public interface exclusion policy ---
+
+
+def _interface_policy_path(snapshot_id: str) -> Path:
+    from .analysis.knowledge.interface_policy import config_path_for
+
+    return config_path_for(_layers_repo_root(snapshot_id))
+
+
+def _interface_policy_view(policy) -> dict[str, Any]:
+    document = policy.to_dict()
+    document["origin"] = policy.origin
+    return document
+
+
+def _interface_policy_preview(snapshot_id: str, policy) -> dict[str, Any]:
+    """Recompute the surface under a policy without persisting anything."""
+    service = get_snapshot_query_service()
+    with service.open(snapshot_id) as handle:
+        from .knowledge import KnowledgeExtractor
+
+        extractor = KnowledgeExtractor(handle.graph, handle.sources)
+        entries = extractor.extract_interface_contract(policy)
+    return {
+        "entry_count": len(entries),
+        "file_count": len({item["file_path"] for item in entries}),
+        "entries": [
+            {
+                "name": item.get("name") or "",
+                "qualified_name": item.get("qualified_name") or "",
+                "kind": item.get("kind") or "",
+                "file_path": item.get("file_path") or "",
+                "line": item.get("line") or 0,
+                "language": item.get("language") or "",
+            }
+            for item in entries[:200]
+        ],
+        "truncated": len(entries) > 200,
+    }
+
+
+@app.get("/api/repository-snapshots/{snapshot_id}/interface-policy")
+def api_get_interface_policy(snapshot_id: str):
+    """Read the exclusion policy the snapshot was analysed under.
+
+    The declaration is frozen into the snapshot facts, so this reports what
+    actually produced the published surface rather than what the checkout says
+    today.  ``config_path`` is where an edit would be written.
+    """
+    from .analysis.knowledge.interface_policy import InterfacePolicy, builtin_policy
+
+    repo_path = _layers_repo_root(snapshot_id)
+    config_path = _interface_policy_path(snapshot_id)
+    snapshot = get_snapshot_store().get_snapshot(snapshot_id)
+    if snapshot is None:
+        raise HTTPException(404, "repository snapshot not found")
+    facts = snapshot.facts or {}
+    frozen = facts.get("interface_policy")
+    try:
+        policy = (
+            InterfacePolicy.from_dict(frozen, origin="snapshot")
+            if isinstance(frozen, dict)
+            else builtin_policy()
+        )
+    except ValueError:
+        policy = builtin_policy()
+    return {
+        "snapshot_id": snapshot_id,
+        "repo_path": str(repo_path),
+        "config_path": str(config_path),
+        "exists": config_path.is_file(),
+        "policy": _interface_policy_view(policy),
+    }
+
+
+class InterfacePolicyWriteRequest(BaseModel):
+    policy: dict[str, Any]
+    preview: bool = False
+
+
+@app.put("/api/repository-snapshots/{snapshot_id}/interface-policy")
+def api_put_interface_policy(snapshot_id: str, request: InterfacePolicyWriteRequest):
+    """Validate, optionally preview, then persist an edited exclusion policy.
+
+    ``preview=true`` only recomputes the surface with the draft and writes
+    nothing, so the console can show the effect of an edit before saving.
+    Saving writes ``.codeevolution/interface.json``; the next analysis run
+    freezes it into a new snapshot (the policy joins the rules digest, so an
+    edit invalidates snapshot reuse instead of silently changing history).
+    """
+    from .analysis.knowledge.interface_policy import (
+        InterfacePolicy,
+        write_policy,
+    )
+
+    config_path = _interface_policy_path(snapshot_id)
+    try:
+        policy = InterfacePolicy.from_dict(request.policy, origin=str(config_path))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    result: dict[str, Any] = {
+        "ok": True,
+        "config_path": str(config_path),
+        "policy": _interface_policy_view(policy),
+    }
+    if request.preview:
+        result["preview"] = _interface_policy_preview(snapshot_id, policy)
+        result["saved"] = False
+        return result
+    write_policy(config_path, policy)
+    result["saved"] = True
+    result["preview"] = _interface_policy_preview(snapshot_id, policy)
+    return result
+
+
+@app.get("/api/repository-snapshots/{snapshot_id}/interface-policy/defaults")
+def api_interface_policy_defaults(snapshot_id: str):
+    """The built-in defaults, so the console can offer a reset."""
+    from .analysis.knowledge.interface_policy import builtin_policy
+
+    return {"snapshot_id": snapshot_id, "policy": _interface_policy_view(builtin_policy())}
+
+
 # --- Scoped API routes ---
 
 

@@ -285,6 +285,7 @@ class RepositoryAttemptWorker:
         facts = self.analyzer(graph.path, inventory)
         facts = _apply_declared_layers(facts, graph.path, root)
         facts = _apply_adr_facts(facts, root)
+        facts = _apply_interface_policy(facts, root)
         snapshot_id = str(uuid4())
         communication = self._communication_artifact(
             graph.path, inventory, snapshot_id, member_id=attempt.member_id, rules_digest=rules_digest
@@ -589,6 +590,30 @@ def _apply_declared_layers(
     return {**facts, "layer_violations": serialize_layer_violations(violations)}
 
 
+def _apply_interface_policy(facts: dict[str, Any], repository_root: Path) -> dict[str, Any]:
+    """Freeze the repository's public-interface exclusion policy into the facts.
+
+    The policy is repository data (``.codeevolution/interface.json``), so it must
+    travel with the snapshot: historical reads stay deterministic even after the
+    checkout is gone or the file is edited.  An invalid declaration fails the
+    attempt instead of silently analysing under different rules.
+    """
+    from codeevolution.analysis.knowledge.interface_policy import (
+        builtin_policy,
+        config_path_for,
+        load_policy,
+    )
+
+    config_path = config_path_for(repository_root)
+    try:
+        policy = load_policy(config_path) if config_path.is_file() else builtin_policy()
+    except ValueError as error:
+        raise AttemptExecutionError(
+            "invalid_interface_policy", f"{config_path}: {error}"
+        ) from error
+    return {**facts, "interface_policy": policy.to_dict()}
+
+
 def _apply_adr_facts(facts: dict[str, Any], repository_root: Path) -> dict[str, Any]:
     """Attach the repository's own Architecture Decision Records.
 
@@ -618,9 +643,31 @@ def _repository_rules_digest(repository_root: Path) -> str:
 
     digest = _declared_layers_digest(repository_root)
     adr = adr_content_digest(repository_root)
-    if not adr:
-        return digest
-    return "sha256:" + hashlib.sha256(digest.encode() + b"\0adr\0" + adr.encode()).hexdigest()
+    if adr:
+        digest = "sha256:" + hashlib.sha256(
+            digest.encode() + b"\0adr\0" + adr.encode()
+        ).hexdigest()
+    # The public-interface policy changes the reported surface, so editing it
+    # must invalidate snapshot reuse exactly like the layer declaration does.
+    interface = _declared_interface_policy_digest(repository_root)
+    if interface:
+        digest = "sha256:" + hashlib.sha256(
+            digest.encode() + b"\0interface\0" + interface.encode()
+        ).hexdigest()
+    return digest
+
+
+def _declared_interface_policy_digest(repository_root: Path) -> str:
+    from codeevolution.analysis.knowledge.interface_policy import config_path_for
+
+    config_path = config_path_for(repository_root)
+    if not config_path.is_file():
+        return ""
+    try:
+        blob = config_path.read_bytes()
+    except OSError:
+        return ""
+    return "sha256:" + hashlib.sha256(blob).hexdigest()
 
 
 def _declared_layers_digest(repository_root: Path) -> str:

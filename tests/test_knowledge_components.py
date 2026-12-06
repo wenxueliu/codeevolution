@@ -507,3 +507,126 @@ def test_jvm_module_name_is_the_package_not_the_build_layout():
     # Non-JVM layouts keep the previous behaviour.
     assert _module_name("src/pkg/client.py") == "pkg.client"
     assert _module_name("pkg/__init__.py") == "pkg"
+
+
+class _PolicyStub:
+    """Minimal graph so a policy change is observable end-to-end."""
+
+    def functions(self):
+        return [
+            {"id": "f1", "kind": "function", "name": "public_api", "language": "python",
+             "file_path": "src/pkg/api.py", "start_line": 1, "qualified_name": "public_api",
+             "signature": "public_api()"},
+            {"id": "f2", "kind": "function", "name": "internal_tool", "language": "python",
+             "file_path": "src/pkg/internal/tool.py", "start_line": 1,
+             "qualified_name": "internal_tool", "signature": "internal_tool()"},
+        ]
+
+    def caller_edges(self):
+        return []
+
+    def node_kind(self, qualified_name):
+        return "function"
+
+    def instantiation_edges(self):
+        return []
+
+
+def test_interface_policy_defaults_match_the_previous_hardcoded_rules():
+    from codeevolution.analysis.knowledge.interface_policy import builtin_policy
+
+    policy = builtin_policy().to_dict()
+
+    assert policy["version"] == "interface-policy/v1"
+    assert "examples" in policy["excluded_segments"]
+    assert policy["accessor_languages"] == ["java", "kotlin", "scala"]
+    assert "toString" in policy["object_methods"]
+    assert policy["python_source_evidence"] is True
+
+
+def test_interface_policy_is_editable_and_changes_the_surface():
+    from codeevolution.analysis.knowledge.interface_contract import InterfaceContractExtractor
+    from codeevolution.analysis.knowledge.interface_policy import InterfacePolicy
+
+    default = InterfaceContractExtractor(_PolicyStub()).extract()
+    assert sorted(item["name"] for item in default) == ["public_api"]
+
+    # Excluding ``internal`` was a hardcoded rule; the declaration can drop it.
+    relaxed = InterfacePolicy(excluded_segments=["tests", "docs"], origin="test")
+    entries = InterfaceContractExtractor(_PolicyStub(), policy=relaxed).extract()
+
+    assert sorted(item["name"] for item in entries) == ["internal_tool", "public_api"]
+
+
+def test_interface_policy_rejects_malformed_declarations():
+    import pytest
+
+    from codeevolution.analysis.knowledge.interface_policy import InterfacePolicy
+
+    with pytest.raises(ValueError):
+        InterfacePolicy.from_dict({"excluded_segments": {"a": 1}})
+    with pytest.raises(ValueError):
+        InterfacePolicy.from_dict({"excluded_segments": [1, 2]})
+    with pytest.raises(ValueError):
+        InterfacePolicy.from_dict({"python_source_evidence": "yes"})
+    with pytest.raises(ValueError):
+        InterfacePolicy.from_dict({"version": "interface-policy/v9"})
+
+
+def test_python_accessor_rules_need_source_evidence(tmp_path):
+    from codeevolution.analysis.knowledge.interface_contract import InterfaceContractExtractor
+
+    class Source:
+        def read_text(self, path):
+            return (
+                "class Order:\n"
+                "    @property\n"
+                "    def total(self):\n"
+                "        return self.price\n"
+                "\n"
+                "    @property\n"
+                "    def refundable(self):\n"
+                "        return self.paid and self.total > 0\n"
+                "\n"
+                "    def get_id(self):\n"
+                "        return self.id\n"
+                "\n"
+                "    def get_snapshot(self, snapshot_id):\n"
+                "        return self.store.load(snapshot_id)\n"
+            )
+
+    class Graph:
+        def functions(self):
+            rows = [
+                ("total", 3, "property"), ("refundable", 7, "property"),
+                ("get_id", 10, "getter"), ("get_snapshot", 13, "query"),
+            ]
+            return [
+                {"id": name, "kind": "method", "name": name, "language": "python",
+                 "file_path": "pkg/order.py", "start_line": line,
+                 "qualified_name": f"Order::{name}", "signature": "(self)"}
+                for name, line, _ in rows
+            ]
+
+        def caller_edges(self):
+            return []
+
+        def node_kind(self, qualified_name):
+            return "class" if qualified_name.startswith("Order") else None
+
+        def instantiation_edges(self):
+            return []
+
+        def symbols_in_file(self, file_path):
+            return []
+
+    entries = InterfaceContractExtractor(Graph(), Source()).extract()
+    names = sorted(item["name"] for item in entries)
+
+    # The field-only property and the bean getter go; computed property and a
+    # store-reading method that merely looks like a getter stay.
+    assert names == ["get_snapshot", "refundable"]
+
+    # Without readable source the surface can only grow, never shrink.
+    without = InterfaceContractExtractor(Graph()).extract()
+    assert "get_id" in [item["name"] for item in without]

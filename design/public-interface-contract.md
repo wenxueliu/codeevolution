@@ -3,10 +3,10 @@
 | 项目 | 内容 |
 |------|------|
 | 文档版本 | 1.0 |
-| 状态 | 已实现（`interface_contract` v4） |
+| 状态 | 已实现（`interface_contract` v5） |
 | 日期 | 2026-11-27 |
 | 能力编号 | 能力矩阵 #17 |
-| 核心代码 | `codeevolution/analysis/knowledge/interface_contract.py`、`codeevolution/analysis/knowledge/public_members.py`、`codeevolution/application/snapshot_query_service.py`、`codeevolution/cli.py`、`codeevolution/api.py`、`web/src/pages/Knowledge.vue` |
+| 核心代码 | `codeevolution/analysis/knowledge/interface_contract.py`、`codeevolution/analysis/knowledge/interface_policy.py`、`codeevolution/analysis/knowledge/public_members.py`、`codeevolution/analysis/knowledge/python_accessors.py`、`codeevolution/application/snapshot_query_service.py`、`codeevolution/cli.py`、`codeevolution/api.py`、`web/src/pages/Knowledge.vue` |
 | 数据来源 | 已发布 Snapshot 中冻结的 CodeGraph（`nodes` / `edges`） |
 | 对外入口 | `knowledge --snapshot-id <id> -s interface`、`interface-contract`、`GET /api/knowledge?section=interface`、`GET /api/interface-contract/export` |
 
@@ -106,7 +106,7 @@ SDK / Library 类仓库没有 HTTP 路由、MQ 通道或定时任务，`api_cont
 设计要点：
 
 - **只读冻结图谱**：公开面是冻结 CodeGraph 的纯函数，旧快照可在读取边界重算，不重新发布。
-- **版本化**：`INTERFACE_VERSION = 4`；版本不匹配时用 `handle.graph` + 冻结源码重建。
+- **版本化**：`INTERFACE_VERSION = 5`；版本或策略摘要不匹配时用 `handle.graph` + 冻结源码 + 冻结策略重建。
 - **全量返回**：公开面已经是过滤后的契约，1,000 条只是安全阀，且返回 `truncated`。
 - **单一实现**：CLI 与 HTTP 导出共用 `cli.py` 的文档构造函数与 Markdown 渲染，避免漂移。
 
@@ -212,6 +212,43 @@ Java / Kotlin / Scala 的 POJO、DTO、实体里，getter/setter、构造方法�
 
 TypeScript / Go 等语言**不套用**该规则：`get x()`、结构体字段辅助函数就是它们的声明面。
 
+### R4.55 规则是仓库配置，不是硬编码黑盒
+
+R4.5 / R4.6 的默认值都可被仓库覆盖，声明放在**仓库自己的**
+`.codeevolution/interface.json`，与源码一起版本化：
+
+```json
+{
+  "version": "interface-policy/v1",
+  "excluded_segments": ["tests", "test", "docs", "scripts"],
+  "accessor_languages": ["java", "kotlin", "scala"],
+  "object_methods": ["toString", "equals", "hashCode"],
+  "accessor_prefixes": ["get", "set", "is", "has", "with"],
+  "jvm_languages": ["java", "kotlin", "scala"],
+  "python_source_evidence": true
+}
+```
+
+| 能力 | 位置 |
+|------|------|
+| 读取当前生效规则 | `GET /api/repository-snapshots/{id}/interface-policy` |
+| 恢复内置默认 | `GET .../interface-policy/defaults` |
+| 预览（只重算，不落盘） | `PUT .../interface-policy` + `preview: true` |
+| 保存到仓库 | `PUT .../interface-policy` + `preview: false` |
+| 可视化编辑 | 知识中心「公开接口」→「排除规则」面板 |
+
+设计约束：
+
+- **默认值 = 旧硬编码表**：未声明的仓库产出与改造前完全一致，升级不改变任何历史结论。
+- **策略随快照冻结**：分析时写入 facts 的 `interface_policy`，读取时以它为准，
+  所以历史快照在仓库改配置或检出被删后仍然可复现。
+- **策略参与 rules digest**：编辑 `interface.json` 会让快照复用失效，必须重新分析，
+  避免出现「配置改了但旧 Snapshot 静默沿用旧规则」。
+- **非法声明快速失败**：分析阶段抛 `invalid_interface_policy`，读取接口返回 400，
+  绝不静默降级到另一套规则。
+- **单字符串视为单项**（`"excluded_segments": "tests"` 合法），对象/数字等真正非法类型拒绝。
+- **`python_source_evidence: false` 只会扩大公开面**：不解析源码时所有 Python 访问器都保留。
+
 ### R4.6 Python 访问器需要源码证据
 
 CodeGraph 0.9.x 对 Python **不保存装饰器**（`decorators` 列恒为空），也不会为
@@ -243,7 +280,8 @@ provider 身份复用）。
 ### R6 版本化重建
 
 `INTERFACE_VERSION` 从 1 → 2（调用图根与 HTTP 互斥）→ 3（JVM 样板成员与
-`com/example` 包路径）→ 4（Python 访问器源码证据）。读取旧快照时，`SnapshotQueryService._with_interface_contract`
+`com/example` 包路径）→ 4（Python 访问器源码证据）→ 5（排除规则改为仓库配置
+`interface-policy/v1`，并随快照冻结）。读取旧快照时，`SnapshotQueryService._with_interface_contract`
 检测到版本不匹配，用**快照冻结的 CodeGraph** 重新计算公开面，不修改不可变 facts，
 也不需要重新发布快照。因此升级不需要重跑分析。
 
@@ -480,6 +518,8 @@ if not inbound:  # 没有 HTTP 入口的 SDK
   `isX()` 不进入公开面，而业务谓词、静态工厂与带参查询保留；
 - Python 纯字段读写的 `@property`/`.setter`/`get_x`/`set_x` 被剔除，带计算逻辑的
   property 与 `get_snapshot(snapshot_id)` 这类真实 API 保留；
+- 排除规则可由仓库 `.codeevolution/interface.json` 覆盖，API 与 Web 均可查看/预览/保存，
+  非法声明被拒绝；
 - 没有源码证据时 Python 访问器一律保留（安全降级）；
 - 非 JVM 语言（TS/Go）的属性访问器不被误删；
 - JVM 默认包 `com/example` 不被当成示例目录；
@@ -551,7 +591,7 @@ repository_snapshot_id=ee790401-be19-44d3-9999-8e000963a634&format=markdown"
 - [x] 推断根剔除内部调用方、内部实例化类方法、嵌套函数
 - [x] HTTP 处理函数与 API 契约互斥
 - [x] 全量返回并标记 `truncated`
-- [x] 旧快照读取边界重建（v4）
+- [x] 旧快照读取边界重建（v5）
 - [x] CLI / HTTP / Web / 拓扑四条消费路径
 - [x] 中英文界面词条
 - [x] 后端全量测试与真实仓库回归
