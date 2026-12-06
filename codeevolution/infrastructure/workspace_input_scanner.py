@@ -33,6 +33,10 @@ DEFAULT_DECLARED_GLOBS = (
     "**/build.gradle", "**/build.gradle.kts", "**/Dockerfile", "**/docker-compose*.yml",
     "**/docker-compose*.yaml", "**/*.proto", "**/*.graphql", "**/*.yaml", "**/*.yml",
     "**/*.toml",
+    # Spring Boot declares its external surface in configuration, not code:
+    # `application.properties` and profile variants must be frozen so the
+    # dependency and config-consumption dimensions stay reproducible.
+    "**/*.properties", "**/*.ini", "**/*.cfg", "**/*.conf",
 )
 SECRET_NAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials"})
 SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".crt", ".cer")
@@ -43,7 +47,7 @@ class ScanPolicy:
     indexable_extensions: frozenset[str] = INDEXABLE_EXTENSIONS
     declared_globs: tuple[str, ...] = DEFAULT_DECLARED_GLOBS
     max_file_bytes: int = 10 * 1024 * 1024
-    policy_version: str = "workspace-input-v1"
+    policy_version: str = "workspace-input-v2"
 
 
 @dataclass(frozen=True)
@@ -68,7 +72,7 @@ class InputObservation:
     git_head: str | None = None
     git_branch: str | None = None
     git_dirty: bool | None = None
-    policy_version: str = "workspace-input-v1"
+    policy_version: str = "workspace-input-v2"
 
 
 class WorkspaceScanError(RuntimeError):

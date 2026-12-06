@@ -1,6 +1,5 @@
 """Configuration-file and consumer analysis."""
 
-import json
 import re
 from collections import defaultdict
 from collections.abc import Callable
@@ -8,8 +7,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ...ports import SourceProvider
+from .config_files import MAX_CONFIG_FILES, discover_paths, parse_config
 
-CONFIG_USAGE_VERSION = 2
+CONFIG_USAGE_VERSION = 3
 
 CONFIG_EXTENSIONS = {
     ".yaml",
@@ -132,9 +132,7 @@ class ConfigUsageExtractor:
         if callable(self.graph) and not hasattr(self.graph, "file_records"):
             return self.graph()
         files = self.graph.file_records()  # type: ignore[union-attr]
-        paths = sorted(
-            {row["path"] for row in files if Path(row["path"]).suffix.lower() in CONFIG_EXTENSIONS}
-        )
+        paths = self._config_paths(files)
         keys_by_file = {path: self.extract_keys(path) for path in paths}
         keys_by_file = {path: keys for path, keys in keys_by_file.items() if keys}
 
@@ -188,20 +186,28 @@ class ConfigUsageExtractor:
         content = self.source.read_text(path) if self.source else None
         if content is None:
             return []
-        extension = Path(path).suffix.lower()
-        if extension in {".yaml", ".yml"}:
-            keys = _yaml_keys(content)
-        elif extension == ".json":
-            keys = _json_keys(content)
-        elif extension in {".toml", ".ini", ".cfg", ".conf"}:
-            keys = _sectioned_keys(content)
-        elif extension == ".properties":
-            keys = _flat_keys(content, r"^([\w.\\-]+)\s*[=:]")
-        elif extension == ".env":
-            keys = _flat_keys(content, r"^([A-Za-z_][A-Za-z0-9_]*)\s*=")
-        else:
-            keys = _flat_keys(content, r"^([\w.\\-]+)\s*[=:]")
-        return sorted({key for key in keys if key})
+        return sorted({entry.key for entry in parse_config(path, content) if entry.key})
+
+    def _config_paths(self, files: list[dict]) -> list[str]:
+        """Graph records plus the provider's inventory.
+
+        The CodeGraph ``files`` table only contains parsed languages, so it
+        never lists ``.json``/``.toml``/``.env``; a source provider that can
+        enumerate the checkout (or the frozen manifest) closes that gap.
+        """
+        paths = {
+            row["path"]
+            for row in files
+            if Path(row.get("path") or "").suffix.lower() in CONFIG_EXTENSIONS
+        }
+        paths.update(
+            discover_paths(
+                self.source,
+                lambda path: Path(path).suffix.lower() in CONFIG_EXTENSIONS,
+                limit=MAX_CONFIG_FILES,
+            )
+        )
+        return sorted(paths)
 
     def _read_sites(self, files: list[dict]) -> list[dict]:
         if self.source is None:
@@ -258,72 +264,3 @@ class ConfigUsageExtractor:
             if start <= line_number <= end and (best is None or end - start < best[1] - best[0]):
                 best = (start, end, name)
         return best[2] if best else text[:120]
-
-
-def _flat_keys(content: str, pattern: str) -> list[str]:
-    keys = []
-    for line in content.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith(("#", "!", "//", ";")):
-            continue
-        match = re.match(pattern, stripped)
-        if match:
-            keys.append(match.group(1).strip())
-    return keys
-
-
-def _sectioned_keys(content: str) -> list[str]:
-    keys, section = [], ""
-    for line in content.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith(("#", ";")):
-            continue
-        heading = re.match(r"^\[([^\]]+)\]", stripped)
-        if heading:
-            section = heading.group(1).strip()
-            continue
-        match = re.match(r"^([\w.-]+)\s*[=:]", stripped)
-        if match:
-            key = match.group(1)
-            keys.append(f"{section}.{key}" if section else key)
-    return keys
-
-
-def _yaml_keys(content: str) -> list[str]:
-    """Dotted key paths from block-style YAML (no dependency)."""
-    keys: list[str] = []
-    stack: list[tuple[int, str]] = []
-    for line in content.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith(("#", "---", "- ")):
-            continue
-        match = re.match(r"^(\s*)([^:#][^:]*?)\s*:(?:\s|$)", line)
-        if not match:
-            continue
-        indent = len(match.group(1).expandtabs(2))
-        key = match.group(2).strip().strip("'\"")
-        if not key:
-            continue
-        while stack and stack[-1][0] >= indent:
-            stack.pop()
-        stack.append((indent, key))
-        keys.append(".".join(item[1] for item in stack))
-    return keys
-
-
-def _json_keys(content: str) -> list[str]:
-    try:
-        data = json.loads(content)
-    except (json.JSONDecodeError, TypeError):
-        return _flat_keys(content, r'^\s*"([^"]+)"\s*:')
-    keys: list[str] = []
-
-    def walk(prefix: str, value) -> None:
-        if isinstance(value, dict):
-            for name, child in value.items():
-                walk(f"{prefix}.{name}" if prefix else str(name), child)
-        elif prefix:
-            keys.append(prefix)
-
-    walk("", data)
-    return keys

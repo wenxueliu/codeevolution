@@ -91,7 +91,6 @@ def merge_knowledge_reports(reports: list[tuple[str, dict]], include_llm: bool =
     entities = []
     violations = []
     config_files = []
-    dependency_categories = []
     auth_entries = []
     hot_functions = []
     warm_functions = []
@@ -115,7 +114,6 @@ def merge_knowledge_reports(reports: list[tuple[str, dict]], include_llm: bool =
         totals["consumed_keys"] += int(config.get("consumed_keys") or 0)
         config_files.extend(_tag(config.get("files", []), repository))
         deps = report["external_dependencies"]
-        dependency_categories.extend(_tag(deps.get("by_category", []), repository))
         totals["dependencies"] += int(deps.get("total_dependencies") or 0)
         auth = report["authorization_model"]
         totals["protected"] += int(auth.get("protected_endpoints") or 0)
@@ -160,11 +158,7 @@ def merge_knowledge_reports(reports: list[tuple[str, dict]], include_llm: bool =
             "consumed_keys": int(totals["consumed_keys"]),
             "files": config_files,
         },
-        "external_dependencies": {
-            "categories": len(dependency_categories),
-            "total_dependencies": int(totals["dependencies"]),
-            "by_category": dependency_categories,
-        },
+        "external_dependencies": _merge_dependency_reports(reports),
         "authorization_model": {
             "protected_endpoints": int(totals["protected"]),
             "middleware_count": int(totals["middleware"]),
@@ -180,4 +174,87 @@ def merge_knowledge_reports(reports: list[tuple[str, dict]], include_llm: bool =
             key: semantic[key] if include_llm else disabled
             for key in ("error_catalog", "state_machines")
         },
+    }
+
+
+def _merge_dependency_reports(reports: list[tuple[str, dict]]) -> dict:
+    """Merge dependency inventories by (category, label) across repositories.
+
+    A service split over several checkouts (``mall`` + ``mall-admin-web``) must
+    show one Redis row, not one per repository, so rows are keyed by the
+    classified pair and only the evidence is tagged with its repository.
+    """
+    merged: dict[str, dict[str, dict]] = defaultdict(dict)
+    sources: dict[str, int] = defaultdict(int)
+    config_files: set[tuple[str, str]] = set()
+    manifest_files: set[tuple[str, str]] = set()
+    for repository, report in reports:
+        inventory = report.get("external_dependencies") or {}
+        for category in inventory.get("by_category", []):
+            name = str(category.get("category") or "")
+            if not name:
+                continue
+            for dependency in category.get("dependencies", []):
+                label = str(dependency.get("label") or "")
+                if not label:
+                    continue
+                row = merged[name].setdefault(
+                    label,
+                    {
+                        "label": label,
+                        "files": set(),
+                        "sources": defaultdict(int),
+                        "config_keys": [],
+                        "artifacts": [],
+                        "evidence": [],
+                        "repositories": set(),
+                    },
+                )
+                row["repositories"].add(repository)
+                row["files"].update(dependency.get("files") or [])
+                for origin, count in (dependency.get("sources") or {}).items():
+                    row["sources"][origin] += int(count or 0)
+                    sources[origin] += int(count or 0)
+                for key in dependency.get("config_keys") or []:
+                    if key not in row["config_keys"]:
+                        row["config_keys"].append(key)
+                for artifact in dependency.get("artifacts") or []:
+                    if artifact not in row["artifacts"]:
+                        row["artifacts"].append(artifact)
+                for item in dependency.get("evidence") or []:
+                    if len(row["evidence"]) >= 8:
+                        break
+                    row["evidence"].append({**item, "repository": repository})
+                    if item.get("file"):
+                        if item.get("source") in {"config", "compose"}:
+                            config_files.add((repository, item["file"]))
+                        elif item.get("source") == "manifest":
+                            manifest_files.add((repository, item["file"]))
+    categories = []
+    for name, rows in sorted(merged.items()):
+        dependencies = []
+        for label, row in sorted(rows.items()):
+            dependencies.append(
+                {
+                    "label": label,
+                    "file_count": len(row["files"]),
+                    "files": sorted(row["files"])[:10],
+                    "sources": dict(sorted(row["sources"].items())),
+                    "config_keys": row["config_keys"][:6],
+                    "artifacts": row["artifacts"][:6],
+                    "evidence": row["evidence"],
+                    "repositories": sorted(row["repositories"]),
+                }
+            )
+        categories.append(
+            {"category": name, "dependency_count": len(dependencies), "dependencies": dependencies}
+        )
+    return {
+        "version": 2,
+        "categories": len(categories),
+        "total_dependencies": sum(item["dependency_count"] for item in categories),
+        "sources": dict(sorted(sources.items())),
+        "config_files": len(config_files),
+        "manifest_files": len(manifest_files),
+        "by_category": categories,
     }

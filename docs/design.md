@@ -144,10 +144,38 @@ codeevolution/
 
 | # | 维度 | 输入 | 算法 |
 |---|------|------|------|
-| 6 | 配置消费 | config files + variable nodes | key 名匹配 + 调用链追踪 |
-| 7 | 外部依赖 | import nodes + decorators | 40+ 已知服务模式匹配 |
+| 6 | 配置消费 | 配置文件清单（图内 + provider 列举）+ variable nodes | key 名匹配 + 调用链追踪 |
+| 7 | 外部依赖 | import nodes + decorators + 配置键/连接串 + 构建清单坐标 | 三方证据分类归并（见下节） |
 | 8 | 权限模型 | decorators + function names | 20+ 权限注解模式匹配 |
 | 9 | 热力图 | calls edges | in/out-degree 百分位分层 |
+
+#### 外部依赖：代码 + 配置 + 构建清单三方证据
+
+只看 import 会漏掉 Spring Boot 项目的真实外部依赖：数据源 URL、Redis/Kafka 地址、对象存储
+endpoint 写在 `application.yml` / `application.properties`（含 `-dev`/`-prod` profile），
+驱动与 starter 写在 `pom.xml` / `build.gradle`，而 Java 代码往往只 import 了
+`javax.sql.DataSource`。因此外部依赖改为合并三类证据，按 `(category, label)` 归并为一行：
+
+| 证据来源 | 读取内容 | 提取位置 |
+|---|---|---|
+| `code` | `import` 节点与 `decorators` | CodeGraph 冻结图 |
+| `config` | 配置键 + 值（JDBC/Redis/AMQP URL） | `analysis/knowledge/config_files.py` |
+| `manifest` | Maven/Gradle/npm/pip/Go/Cargo 坐标 | 同上 |
+| `compose` | `docker-compose*` 中的镜像与端口 | 同上，单独计数以免与运行配置混淆 |
+
+关键约束：
+
+- **发现不依赖 CodeGraph 的 `files` 表**。那张表只有已解析语言（`yaml`/`properties`/`xml`），
+  永远没有 `.json`/`.toml`/`.env`；配置发现走 SourceProvider 的 `list_files()`
+  （快照用冻结清单，实时分析用 `FileSystemSourceProvider` 的目录列举）。
+- **解析带行号**。每个配置键返回 `(key, value, line)`，`application.yml` 的
+  `spring.datasource.url` 能直接指到行，供运维核对。
+- **发布前脱敏**。`password/secret/token/accessKey/privateKey` 等键整值打码为 `***`，
+  URL 中的 `user:pass@` 与 `password=` 查询参数被剥离，但主机与库名保留——运维需要的正是
+  `jdbc:mysql://db:3306/payments` 这样的可核对信息。
+- **测试范围不代表运行时**。`scope=test` 的 `spring-boot-starter-test` 之类不进依赖清单。
+- **可重投影**。`DEPENDENCY_INVENTORY_VERSION` 变化时，`SnapshotQueryService` 会在读取边界
+  用冻结源码重算，旧 Snapshot 不必重新发布。
 
 #### 分层声明（`layers/v1`）
 

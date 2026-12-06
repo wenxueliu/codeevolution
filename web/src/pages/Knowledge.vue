@@ -1107,18 +1107,45 @@
         </template>
 
         <template v-else-if="activeSection === 'external_dependencies'">
-          <div class="metrics">
-            <div class="metric">{{ activeData.categories ?? 0 }} <small>{{ t('个分类') }}</small></div>
-            <div class="metric">{{ activeData.total_dependencies ?? 0 }} <small>{{ t('个外部依赖') }}</small></div>
-          </div>
-          <div class="table-wrap"><table><thead><tr><th>{{ t('分类') }}</th><th>{{ t('依赖') }}</th><th>{{ t('文件数') }}</th><th>{{ t('文件') }}</th></tr></thead><tbody>
-            <tr v-for="row in dependencyRows" :key="row.key">
-              <td>{{ row.category }}</td>
-              <td><b>{{ row.label }}</b></td>
-              <td>{{ row.file_count }}</td>
-              <td><code v-for="path in row.files || []" :key="path" class="block">{{ path }}</code></td>
-            </tr>
-          </tbody></table></div>
+          <UiState
+            v-if="!dependencyRows.length"
+            kind="empty"
+            :title="t('该 Snapshot 未发现外部依赖')"
+            :message="t('外部依赖来自代码引用、配置文件（如 Spring Boot application.yml/properties）与构建清单三方证据。')"
+          />
+          <template v-else>
+            <div class="metrics">
+              <div class="metric">{{ activeData.categories ?? 0 }} <small>{{ t('个分类') }}</small></div>
+              <div class="metric">{{ activeData.total_dependencies ?? 0 }} <small>{{ t('个外部依赖') }}</small></div>
+              <div class="metric">{{ activeData.config_files ?? 0 }} <small>{{ t('个配置文件') }}</small></div>
+              <div class="metric">{{ activeData.manifest_files ?? 0 }} <small>{{ t('个构建清单') }}</small></div>
+            </div>
+            <p class="muted" data-testid="dependency-source-hint">
+              {{ t('证据来源：代码 {code} 处、配置 {config} 处、清单 {manifest} 处、部署 {compose} 处', dependencySourceParams) }}
+            </p>
+            <div class="table-wrap"><table data-testid="dependency-table"><thead><tr>
+              <th>{{ t('分类') }}</th><th>{{ t('依赖') }}</th><th>{{ t('证据来源') }}</th>
+              <th>{{ t('配置键 / 依赖坐标') }}</th><th>{{ t('文件数') }}</th><th>{{ t('证据位置') }}</th>
+            </tr></thead><tbody>
+              <tr v-for="row in dependencyRows" :key="row.key" data-testid="dependency-row">
+                <td>{{ row.category }}</td>
+                <td><b>{{ row.label }}</b></td>
+                <td>
+                  <span v-for="source in row.sourceBadges" :key="source.key" class="dependency-source" :data-source="source.key">{{ source.label }}</span>
+                </td>
+                <td>
+                  <code v-for="key in row.config_keys || []" :key="`k:${key}`" class="block">{{ key }}</code>
+                  <code v-for="artifact in row.artifacts || []" :key="`a:${artifact}`" class="block">{{ artifact }}</code>
+                  <span v-if="!(row.config_keys || []).length && !(row.artifacts || []).length" class="muted">-</span>
+                </td>
+                <td>{{ row.file_count }}</td>
+                <td>
+                  <code v-for="item in (row.evidence || []).slice(0, 4)" :key="`${item.source}:${item.file}:${item.line}`" class="block">{{ item.file }}<template v-if="item.line">:{{ item.line }}</template></code>
+                  <span v-if="!(row.evidence || []).length" class="muted">-</span>
+                </td>
+              </tr>
+            </tbody></table></div>
+          </template>
         </template>
 
         <template v-else-if="activeSection === 'authorization_model'">
@@ -1528,8 +1555,28 @@ export default {
       return stats
     },
     dependencyRows() {
+      const labels = {
+        code: this.t('代码'),
+        config: this.t('配置'),
+        manifest: this.t('构建清单'),
+        compose: this.t('部署编排'),
+      }
       return (this.activeData?.by_category || []).flatMap(category =>
-        (category.dependencies || []).map(dep => ({ key: `${category.category}:${dep.label}`, category: category.category, ...dep })))
+        (category.dependencies || []).map(dep => ({
+          key: `${category.category}:${dep.label}`,
+          category: category.category,
+          ...dep,
+          sourceBadges: Object.keys(dep.sources || {}).map(source => ({ key: source, label: labels[source] || source })),
+        })))
+    },
+    dependencySourceParams() {
+      const sources = this.activeData?.sources || {}
+      return {
+        code: sources.code ?? 0,
+        config: sources.config ?? 0,
+        manifest: sources.manifest ?? 0,
+        compose: sources.compose ?? 0,
+      }
     },
     heatRows() {
       return [...(this.activeData?.hot_functions || []), ...(this.activeData?.warm_functions || [])]
@@ -4253,6 +4300,10 @@ button:disabled { opacity: .55; cursor: wait; }
 .tree-empty { color: #8b95a5; font-size: 13px; padding: 12px; margin: 0; }
 .layer-conflict { color: #b7791f; font-size: 10px; margin-top: 4px; }
 .table-wrap { overflow-x: auto; }
+.dependency-source { display: inline-block; margin: 0 4px 4px 0; padding: 2px 8px; border-radius: 10px; font-size: 11px; background: #eef2fb; color: #2f5fa8; }
+.dependency-source[data-source="config"] { background: #e8f7ed; color: #23764a; }
+.dependency-source[data-source="manifest"] { background: #fdf2e9; color: #97601f; }
+.dependency-source[data-source="compose"] { background: #f0f0f5; color: #5b5f6b; }
 .table-tools { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .terms-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding: 12px; background: #f8f9fc; border-radius: 6px; color: #667085; font-size: 13px; }
 .term-score { color: #1a8050; font-weight: 700; }

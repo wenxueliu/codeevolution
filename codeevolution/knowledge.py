@@ -11,7 +11,10 @@ from .analysis.knowledge.api_contract import ApiContractExtractor
 from .analysis.knowledge.authorization import AuthorizationExtractor
 from .analysis.knowledge.config_usage import CONFIG_USAGE_VERSION, ConfigUsageExtractor
 from .analysis.knowledge.core_entities import CoreEntityExtractor
-from .analysis.knowledge.dependencies import DependencyExtractor
+from .analysis.knowledge.dependencies import (
+    DEPENDENCY_INVENTORY_VERSION,
+    DependencyExtractor,
+)
 from .analysis.knowledge.frontend_pages import FrontendPageExtractor
 from .analysis.knowledge.heatmap import HEATMAP_VERSION, HeatmapExtractor
 from .analysis.knowledge.interface_contract import INTERFACE_VERSION, InterfaceContractExtractor
@@ -76,7 +79,10 @@ class KnowledgeExtractor:
         )
         self._entities = CoreEntityExtractor(reader, self._layers.classify_file)
         self._config = ConfigUsageExtractor(reader, self.source_provider)
-        self._dependencies = DependencyExtractor(reader)
+        # External dependencies come from code *and* configuration: a
+        # Spring Boot service declares its datasource/Redis/Kafka peers in
+        # application.yml and pom.xml, often with no import to match.
+        self._dependencies = DependencyExtractor(reader, self.source_provider)
         # Python @property evidence comes from source, which the facade
         # already owns; the frozen snapshot provider is used when publishing.
         self._interface = InterfaceContractExtractor(reader, self.source_provider)
@@ -282,9 +288,25 @@ class KnowledgeExtractor:
 
     @staticmethod
     def _serialize_external_deps(data):
+        sources = defaultdict(int)
+        config_files: set[str] = set()
+        manifest_files: set[str] = set()
+        for category in data:
+            for dependency in category.get("dependencies", []):
+                for origin, count in (dependency.get("sources") or {}).items():
+                    sources[origin] += int(count or 0)
+                for item in dependency.get("evidence", []):
+                    if item.get("source") in {"config", "compose"} and item.get("file"):
+                        config_files.add(item["file"])
+                    if item.get("source") == "manifest" and item.get("file"):
+                        manifest_files.add(item["file"])
         return {
+            "version": DEPENDENCY_INVENTORY_VERSION,
             "categories": len(data),
             "total_dependencies": sum(item["dependency_count"] for item in data),
+            "sources": dict(sorted(sources.items())),
+            "config_files": len(config_files),
+            "manifest_files": len(manifest_files),
             "by_category": data,
         }
 

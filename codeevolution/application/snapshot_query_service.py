@@ -100,6 +100,9 @@ class SnapshotQueryService:
             # Older snapshots matched config keys by name substrings; rebuild
             # from real read sites when the frozen payload predates this.
             facts = self._with_config_consumption(handle, facts)
+            # Dependency inventory now reads configuration and build manifests
+            # as well as imports; rebuild the older facts from frozen sources.
+            facts = self._with_external_dependencies(handle, facts)
             facts = self._with_interface_contract(handle, facts)
             # ADR files live outside the frozen source manifest, so snapshots
             # published before this dimension existed cannot be projected.
@@ -248,6 +251,29 @@ class SnapshotQueryService:
         except Exception:
             return facts
         return {**facts, "config_consumption": config}
+
+    def _with_external_dependencies(self, handle: RepositorySnapshotHandle, facts: dict) -> dict:
+        from codeevolution.analysis.knowledge.dependencies import DEPENDENCY_INVENTORY_VERSION
+
+        existing = facts.get("external_dependencies")
+        if (
+            isinstance(existing, dict)
+            and existing.get("version") == DEPENDENCY_INVENTORY_VERSION
+        ):
+            return facts
+        from codeevolution.knowledge import KnowledgeExtractor
+
+        try:
+            extractor = KnowledgeExtractor(handle.graph, handle.sources)
+            # handle.sources is the frozen source inventory, so Spring Boot
+            # application.yml/pom.xml evidence is reproducible without the
+            # live checkout.
+            dependencies = KnowledgeExtractor._serialize_external_deps(
+                extractor.extract_external_dependencies()
+            )
+        except Exception:
+            return facts
+        return {**facts, "external_dependencies": dependencies}
 
     def _with_interface_contract(self, handle: RepositorySnapshotHandle, facts: dict) -> dict:
         """Public interface surface derives purely from the frozen CodeGraph,
