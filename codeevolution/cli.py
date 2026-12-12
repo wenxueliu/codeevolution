@@ -540,6 +540,7 @@ def cmd_adr(args):
                     if (
                         getattr(args, "runner", None) is not None
                         or getattr(args, "agent_command_template", None) is not None
+                        or getattr(args, "acp_provider", None) is not None
                         or getattr(args, "timeout_seconds", None) is not None
                         or getattr(args, "idle_timeout_seconds", None) is not None
                         or getattr(args, "fallback_to_prompt", None) is not None
@@ -550,6 +551,7 @@ def cmd_adr(args):
                         for key, attribute in (
                             ("runner", "runner"),
                             ("command", "agent_command_template"),
+                            ("acp_provider", "acp_provider"),
                             ("timeout_seconds", "timeout_seconds"),
                             ("idle_timeout_seconds", "idle_timeout_seconds"),
                             ("fallback_to_prompt", "fallback_to_prompt"),
@@ -2232,10 +2234,17 @@ def main():
     fail.set_defaults(handler=cmd_adr)
 
     agent_config = agent_sub.add_parser("config", help="Show or update the agent runner settings")
-    agent_config.add_argument("--runner", choices=["dsh", "claude", "codex", "custom"], default=None)
+    agent_config.add_argument(
+        "--runner", choices=["acp", "dsh", "claude", "codex", "custom"], default=None
+    )
+    agent_config.add_argument(
+        "--acp-provider", dest="acp_provider", default=None,
+        choices=["claude", "codex", "opencode"],
+        help="ACP adapter preset for the acp runner (claude/codex/opencode)",
+    )
     agent_config.add_argument(
         "--command", dest="agent_command_template", default=None,
-        help="Command template for the custom runner",
+        help="Command template for the custom runner, or the ACP adapter command",
     )
     agent_config.add_argument("--timeout-seconds", dest="timeout_seconds", type=int, default=None)
     agent_config.add_argument(

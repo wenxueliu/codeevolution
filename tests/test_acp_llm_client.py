@@ -1,0 +1,219 @@
+"""ACP transport integration: model calls, configuration and API wiring.
+
+The adapter is a deterministic stdio script, so the test exercises the real
+JSON-RPC lifecycle (initialize / session/new / session/prompt / close) instead
+of mocking the transport.
+"""
+
+import json
+import shlex
+import sys
+
+import pytest
+
+from codeevolution.api import (
+    LLMConfigRequest,
+    _request_dependencies,
+    get_llm_settings,
+    save_llm_settings,
+    test_llm_settings as probe_llm_settings,
+)
+from codeevolution.infrastructure.llm_config_store import LLMConfigStore
+from codeevolution.semantic.acp_client import agent_text
+from codeevolution.semantic.acp_llm_client import (
+    ACPConfigError,
+    ACPLLMClient,
+    resolve_acp_command,
+)
+from codeevolution.semantic.client import build_llm_client
+from codeevolution.semantic.config import get_llm_config
+
+
+FAKE_ACP_AGENT = r'''
+import json, sys
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {
+            "protocolVersion": 1, "agentCapabilities": {},
+            "agentInfo": {"name": "fake-acp", "version": "1"}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "session-1"}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "session-1",
+            "update": {"sessionUpdate": "agent_thought_chunk",
+                       "content": {"type": "text", "text": "thinking..."}}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "session-1",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": "{\"ok\": true}"}}}})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+'''
+
+FAILING_ACP_AGENT = r'''
+import json, sys
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {
+            "protocolVersion": 1, "agentCapabilities": {}, "agentInfo": {"name": "bad"}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "session-1"}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32000, "message": "adapter exploded"}})
+'''
+
+
+@pytest.fixture(autouse=True)
+def no_environment_llm(monkeypatch):
+    for name in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "CODEEVOLUTION_LLM_PROVIDER",
+        "CODEEVOLUTION_ACP_PROVIDER",
+        "CODEEVOLUTION_ACP_COMMAND",
+        "CODEEVOLUTION_ACP_CWD",
+        "CODEEVOLUTION_ACP_PERMISSION_POLICY",
+        "CODEEVOLUTION_ACP_TIMEOUT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _fake_agent(tmp_path, source: str = FAKE_ACP_AGENT):
+    path = tmp_path / "fake_acp.py"
+    path.write_text(source, encoding="utf-8")
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(path))}"
+
+
+def _acp_config(tmp_path, command: str) -> dict:
+    return {
+        "provider": "acp",
+        "model": "acp:claude",
+        "api_key": "",
+        "api_base": "",
+        "acp_provider": "claude",
+        "acp_command": command,
+        "acp_cwd": str(tmp_path / "workspace"),
+        "acp_permission_policy": "deny",
+        "acp_timeout_seconds": 30,
+    }
+
+
+def test_acp_completion_returns_only_agent_message_text(tmp_path):
+    config = _acp_config(tmp_path, _fake_agent(tmp_path))
+    text = ACPLLMClient(config).complete("classify this")
+    assert text == '{"ok": true}'
+
+
+def test_acp_failure_is_reported_as_json_error(tmp_path):
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, FAILING_ACP_AGENT))
+    payload = json.loads(ACPLLMClient(config).complete("classify this"))
+    assert "adapter exploded" in payload["error"]
+
+
+def test_agent_text_ignores_reasoning_chunks():
+    updates = [
+        {
+            "update": {
+                "sessionUpdate": "agent_thought_chunk",
+                "content": {"type": "text", "text": "secret"},
+            }
+        },
+        {
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "answer"},
+            }
+        },
+    ]
+    assert agent_text(updates) == "answer"
+
+
+def test_unknown_acp_provider_names_the_allowed_set():
+    with pytest.raises(ACPConfigError) as error:
+        resolve_acp_command({"acp_provider": "gemini"})
+    assert "gemini" in str(error.value)
+    assert "claude, codex, opencode" in str(error.value)
+
+
+def test_factory_selects_acp_transport():
+    client = build_llm_client({"provider": "acp", "acp_provider": "codex"})
+    assert client.__class__.__name__ == "ACPLLMClient"
+
+
+def test_store_round_trip_without_api_key(tmp_path):
+    store = LLMConfigStore(tmp_path / "llm-config.json")
+    saved = store.save(
+        {
+            "provider": "acp",
+            "api_key": "",
+            "acp_provider": "codex",
+            "acp_command": "",
+            "acp_cwd": "",
+            "acp_permission_policy": "deny_edit",
+            "acp_timeout_seconds": 120,
+        }
+    )
+    assert saved["provider"] == "acp"
+    assert saved["model"] == "acp:codex"
+    assert saved["api_key"] == ""
+    assert store.load() == saved
+    assert store.load()["acp_permission_policy"] == "deny_edit"
+
+
+def test_api_accepts_acp_config_and_never_returns_key(tmp_path):
+    store = LLMConfigStore(tmp_path / "config.json")
+    token = _request_dependencies.set({"llm_config_store": store})
+    try:
+        save_llm_settings(
+            LLMConfigRequest(
+                provider="acp",
+                acp_provider="claude",
+                acp_command="npx -y @agentclientprotocol/claude-agent-acp",
+                acp_permission_policy="deny",
+                acp_timeout_seconds=90,
+            )
+        )
+        response = get_llm_settings()
+        assert response["provider"] == "acp"
+        assert response["acp_provider"] == "claude"
+        assert response["acp_timeout_seconds"] == 90
+        assert response["api_key_configured"] is False
+        assert "api_key" not in response
+        assert response["model"] == "acp:claude"
+    finally:
+        _request_dependencies.reset(token)
+
+
+def test_environment_can_select_acp(monkeypatch, tmp_path):
+    monkeypatch.setenv("CODEEVOLUTION_LLM_PROVIDER", "acp")
+    monkeypatch.setenv("CODEEVOLUTION_ACP_PROVIDER", "opencode")
+    config = get_llm_config()
+    assert config["provider"] == "acp"
+    assert config["acp_provider"] == "opencode"
+    assert config["model"] == "acp:opencode"
+
+
+def test_connection_probe_uses_the_acp_adapter(tmp_path, monkeypatch):
+    command = _fake_agent(tmp_path)
+    config = _acp_config(tmp_path, command)
+    monkeypatch.setattr(
+        "codeevolution.semantic.config.get_llm_config", lambda: config
+    )
+    result = probe_llm_settings()
+    assert result["ok"] is True
+    assert result["provider"] == "acp"

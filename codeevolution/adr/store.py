@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS adr_agent_settings (
     id TEXT PRIMARY KEY,
     runner TEXT NOT NULL DEFAULT 'dsh',
     command TEXT NOT NULL DEFAULT '',
+    acp_provider TEXT NOT NULL DEFAULT 'claude',
     timeout_seconds INTEGER NOT NULL DEFAULT 600,
     idle_timeout_seconds INTEGER NOT NULL DEFAULT 180,
     max_concurrency INTEGER NOT NULL DEFAULT 2,
@@ -319,6 +320,11 @@ class AdrStore:
             with self._connection:
                 self._connection.execute(
                     "ALTER TABLE adr_agent_settings ADD COLUMN native_tools INTEGER NOT NULL DEFAULT 1"
+                )
+        if "acp_provider" not in agent_columns:
+            with self._connection:
+                self._connection.execute(
+                    "ALTER TABLE adr_agent_settings ADD COLUMN acp_provider TEXT NOT NULL DEFAULT 'claude'"
                 )
         backtest_additions = {
             "mode": "TEXT NOT NULL DEFAULT 'prompt'",
@@ -1130,6 +1136,7 @@ class AdrStore:
             "id": "default",
             "runner": "dsh",
             "command": "",
+            "acp_provider": "claude",
             "timeout_seconds": 600,
             "idle_timeout_seconds": 180,
             "max_concurrency": 2,
@@ -1153,6 +1160,7 @@ class AdrStore:
         for key in (
             "runner",
             "command",
+            "acp_provider",
             "timeout_seconds",
             "idle_timeout_seconds",
             "max_concurrency",
@@ -1164,6 +1172,9 @@ class AdrStore:
                 merged[key] = fields[key]
         merged["runner"] = str(merged.get("runner") or "dsh").strip()[:40]
         merged["command"] = str(merged.get("command") or "").strip()[:4000]
+        merged["acp_provider"] = (
+            str(merged.get("acp_provider") or "claude").strip().lower()[:40] or "claude"
+        )
         merged["timeout_seconds"] = max(30, min(int(merged.get("timeout_seconds") or 600), 3600))
         merged["idle_timeout_seconds"] = max(
             15, min(int(merged.get("idle_timeout_seconds") or 180), 1800)
@@ -1176,12 +1187,13 @@ class AdrStore:
         with self._connection:
             self._connection.execute(
                 """INSERT INTO adr_agent_settings
-                   (id, runner, command, timeout_seconds, idle_timeout_seconds,
+                   (id, runner, command, acp_provider, timeout_seconds, idle_timeout_seconds,
                     max_concurrency, fallback_to_prompt, write_report, native_tools, updated_at)
-                   VALUES ('default',?,?,?,?,?,?,?,?,?)
+                   VALUES ('default',?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
                      runner=excluded.runner,
                      command=excluded.command,
+                     acp_provider=excluded.acp_provider,
                      timeout_seconds=excluded.timeout_seconds,
                      idle_timeout_seconds=excluded.idle_timeout_seconds,
                      max_concurrency=excluded.max_concurrency,
@@ -1192,6 +1204,7 @@ class AdrStore:
                 (
                     merged["runner"],
                     merged["command"],
+                    merged["acp_provider"],
                     merged["timeout_seconds"],
                     merged["idle_timeout_seconds"],
                     merged["max_concurrency"],

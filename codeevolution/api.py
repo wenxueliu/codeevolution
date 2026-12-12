@@ -2252,12 +2252,12 @@ def save_llm_settings(request: LLMConfigRequest):
         ):
             if field in provided or field in current:
                 payload[field] = keep_or_take(field, current.get(field))
-        store.save(payload)
+        saved = store.save(payload)
     except (OSError, ValueError) as error:
         if isinstance(error, OSError):
             raise HTTPException(500, "LLM 配置保存失败，请检查数据目录权限") from error
         raise HTTPException(400, str(error)) from error
-    return {"ok": True, "api_key_configured": bool(api_key)}
+    return {"ok": True, "api_key_configured": bool(saved.get("api_key"))}
 
 
 @app.delete("/api/llm-config")

@@ -110,13 +110,13 @@ class BacktestService:
 
     def settings(self) -> dict[str, Any]:
         settings = self.store.agent_settings()
-        settings["available_runners"] = available_runners()
+        settings["available_runners"] = available_runners(settings)
         settings["cli"] = self._cli()
         return settings
 
     def save_settings(self, **fields: Any) -> dict[str, Any]:
         saved = self.store.save_agent_settings(**fields)
-        saved["available_runners"] = available_runners()
+        saved["available_runners"] = available_runners(saved)
         saved["cli"] = self._cli()
         return saved
 
@@ -134,6 +134,10 @@ class BacktestService:
         name = runner or settings.get("runner", "dsh")
         if name == "custom":
             return bool(str(settings.get("command") or "").strip())
+        if name == "acp":
+            # The preset (or the configured adapter command) must exist on PATH;
+            # a missing adapter is reported instead of silently queueing.
+            return runner_available("acp", settings)
         return runner_available(name)
 
     # ── run creation / lookup ────────────────────────────────────────
@@ -330,6 +334,7 @@ class BacktestService:
                 key: settings.get(key)
                 for key in (
                     "runner",
+                    "acp_provider",
                     "timeout_seconds",
                     "idle_timeout_seconds",
                     "write_report",
@@ -366,11 +371,12 @@ class BacktestService:
         log_path = Path(run.get("log_path") or workspace / "agent.log")
 
         if not self.runner_ready(settings, runner):
-            reason = (
-                f"Agent runner 不可用: {runner}"
-                if runner != "custom"
-                else "自定义 Agent 未配置 command"
-            )
+            if runner == "custom":
+                reason = "自定义 Agent 未配置 command"
+            elif runner == "acp":
+                reason = "ACP Agent 不可用：请检查适配器命令或 ACP Provider"
+            else:
+                reason = f"Agent runner 不可用: {runner}"
             if settings.get("fallback_to_prompt"):
                 return self._prompt_fallback(run, draft, reason)
             return self._finish(run_id, "failed", error_message=reason)

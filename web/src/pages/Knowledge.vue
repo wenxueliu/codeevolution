@@ -822,10 +822,24 @@
                         <input v-model.number="adrAgentSettingsForm.timeout_seconds" type="number" min="30" max="3600" step="30" data-testid="adr-agent-timeout" />
                       </label>
                     </div>
-                    <label v-if="adrAgentSettingsForm.runner === 'custom'" class="adr-field" data-testid="adr-agent-custom">
-                      <span>{{ t('自定义命令') }}</span>
-                      <textarea v-model="adrAgentSettingsForm.command" rows="3" :placeholder="t('例如：my-agent --task {task_file}')" data-testid="adr-agent-command"></textarea>
+                    <label v-if="adrAgentSettingsForm.runner === 'acp'" class="adr-field" data-testid="adr-agent-acp-provider">
+                      <span>{{ t('ACP Agent') }}</span>
+                      <select v-model="adrAgentSettingsForm.acp_provider" data-testid="adr-agent-acp-provider-select">
+                        <option value="claude">Claude Code</option>
+                        <option value="codex">Codex</option>
+                        <option value="opencode">OpenCode</option>
+                      </select>
                     </label>
+                    <label v-if="adrAgentSettingsForm.runner === 'custom' || adrAgentSettingsForm.runner === 'acp'" class="adr-field" data-testid="adr-agent-custom">
+                      <span>{{ adrAgentSettingsForm.runner === 'acp' ? t('ACP 适配器命令') : t('自定义命令') }}</span>
+                      <textarea
+                        v-model="adrAgentSettingsForm.command"
+                        rows="3"
+                        :placeholder="adrAgentSettingsForm.runner === 'acp' ? t('留空使用所选 Agent 的默认命令') : t('例如：my-agent --task {task_file}')"
+                        data-testid="adr-agent-command"
+                      ></textarea>
+                    </label>
+                    <p v-if="adrAgentSettingsForm.runner === 'acp'" class="prompt-hint">{{ t('ACP 执行器通过本机适配器运行；Agent 仍需调用 adr agent write 提交结果。') }}</p>
                     <div class="adr-agent-settings-flags">
                       <label class="adr-check"><input v-model="adrAgentSettingsForm.fallback_to_prompt" type="checkbox" data-testid="adr-agent-fallback-to-prompt" /> <span>{{ t('Agent 不可用时回落到提示词回测') }}</span></label>
                       <label class="adr-check"><input v-model="adrAgentSettingsForm.write_report" type="checkbox" data-testid="adr-agent-write-report" /> <span>{{ t('写入回测报告文件') }}</span></label>
@@ -1428,7 +1442,7 @@ export default {
       adrAgentRun: null, adrAgentStartingDraftId: '', adrAgentSource: '', adrAgentDraftId: '', adrAgentStartedAt: 0,
       adrAgentElapsed: 0, adrAgentPollTimer: null, adrAgentRequestInFlight: false, adrAgentCancelling: false,
       adrAgentSettings: null, adrAgentSettingsSaving: false, adrAgentSettingsError: '', adrAgentSettingsNotice: '',
-      adrAgentSettingsForm: { runner: 'dsh', command: '', timeout_seconds: 600, fallback_to_prompt: true, write_report: true, native_tools: true },
+      adrAgentSettingsForm: { runner: 'dsh', command: '', acp_provider: 'claude', timeout_seconds: 600, fallback_to_prompt: true, write_report: true, native_tools: true },
       adrBatchBacktest: null, adrBatchBacktestStarting: false, adrBatchBacktestPollTimer: null,
       adrBatchBacktestRequestInFlight: false, adrBatchBacktestCancelling: false, adrSelectedDraftIds: [],
       adrReviewRating: null, adrReviewComment: '', adrReviewReviewer: '', adrReviewing: false, adrReviewError: '', adrReviewNotice: '',
@@ -1625,6 +1639,7 @@ export default {
     adrAgentRunnerOptions() {
       const available = this.adrAgentSettings?.available_runners || {}
       const runners = [
+        { value: 'acp', label: 'ACP' },
         { value: 'dsh', label: 'DSH' },
         { value: 'claude', label: 'Claude Code' },
         { value: 'codex', label: 'Codex' },
@@ -3378,6 +3393,7 @@ export default {
       this.adrAgentSettingsForm = {
         runner: data.runner || 'dsh',
         command: data.command || '',
+        acp_provider: data.acp_provider || 'claude',
         timeout_seconds: Number(data.timeout_seconds) || 600,
         fallback_to_prompt: Boolean(data.fallback_to_prompt),
         write_report: Boolean(data.write_report),
@@ -3406,6 +3422,7 @@ export default {
           body: JSON.stringify({
             runner: form.runner,
             command: String(form.command || '').trim(),
+            acp_provider: form.acp_provider,
             timeout_seconds: Number(form.timeout_seconds) || 600,
             fallback_to_prompt: Boolean(form.fallback_to_prompt),
             write_report: Boolean(form.write_report),

@@ -500,3 +500,86 @@ def test_batch_backtest_reports_skipped_drafts(tmp_path):
         assert progress["progress"]["finished"] == 1
         # The pre-existing run keeps its own batch (empty) and is not re-labelled.
         assert store.get_backtest_run(running["id"])["batch_id"] == ""
+
+
+ACP_FAKE_AGENT = r'''
+import json, sys
+from pathlib import Path
+
+payload = json.loads(__PAYLOAD__)
+
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {
+            "protocolVersion": 1, "agentCapabilities": {},
+            "agentInfo": {"name": "fake-acp", "version": "1"}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s-1"}})
+    elif method == "session/prompt":
+        Path.cwd().joinpath("result.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "s-1",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": "acp agent done"}}}})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+'''
+
+
+def _fake_acp_agent(path: Path, result: dict) -> str:
+    source = ACP_FAKE_AGENT.replace(
+        "__PAYLOAD__", repr(json.dumps(result, ensure_ascii=False))
+    )
+    path.write_text(source, encoding="utf-8")
+    return path.as_posix()
+
+
+def test_acp_runner_backtest_completes_and_records_command(tmp_path):
+    repo, _store, _service, draft, _agent_script, client = _setup(
+        tmp_path, VALID_RESULT
+    )
+    acp_script = _fake_acp_agent(tmp_path / "fake_acp.py", VALID_RESULT)
+    with client:
+        response = client.put(
+            "/api/adr/agent-settings",
+            json={
+                "runner": "acp",
+                "command": f"{sys.executable} {acp_script}",
+                "acp_provider": "claude",
+                "timeout_seconds": 60,
+                "idle_timeout_seconds": 60,
+                "fallback_to_prompt": False,
+                "write_report": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["acp_provider"] == "claude"
+
+        created = client.post(
+            "/api/adr/backtest-runs", json={"draft_id": draft["id"], "mode": "agent"}
+        )
+        assert created.status_code == 202, created.text
+        run_id = created.json()["run"]["id"]
+        payload = created.json()
+        for _ in range(100):
+            payload = client.get(f"/api/adr/backtest-runs/{run_id}").json()
+            if payload["run"]["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            time.sleep(0.1)
+
+        run = payload["run"]
+        assert run["status"] == "succeeded", run.get("error_message")
+        assert run["runner"] == "acp"
+        assert "fake_acp.py" in run["command"]
+        assert payload["backtest"]["mode"] == "agent"
+        assert payload["backtest"]["verdict"] == "consistent"
+        logs = client.get(f"/api/adr/backtest-runs/{run_id}/logs").json()
+        assert "acp agent done" in logs["log"]

@@ -48,7 +48,7 @@ class BusinessTaxonomyService:
         hint = str((job.get("progress") or {}).get("hint") or "")
         self._progress(job_id, "inventory", percent=5)
         try:
-            from codeevolution.semantic.client import OpenAILLMClient
+            from codeevolution.semantic.client import build_llm_client
             from codeevolution.semantic.config import get_llm_config
             from codeevolution.semantic.json_parser import parse_json
 
@@ -77,7 +77,7 @@ class BusinessTaxonomyService:
                 self._completed(job_id, cached["payload"], model=model, cached=True)
                 return
 
-            client = OpenAILLMClient(config)
+            client = build_llm_client(config)
             json_mode = {"response_format": {"type": "json_object"}}
             self._progress(job_id, "domains", percent=20)
             domains, issues = self._propose_domains(

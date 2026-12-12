@@ -205,9 +205,11 @@ class AdrService:
                 raise AdrServiceError(
                     "请先在 LLM 设置中配置模型和 API Key", status=409
                 )
-            from ..semantic.client import OpenAILLMClient
+            from ..semantic.client import build_llm_client
 
-            response = OpenAILLMClient(config).complete(prompt, max_tokens=3000, temperature=0.2)
+            response = build_llm_client(config).complete(
+                prompt, max_tokens=3000, temperature=0.2
+            )
         if not response:
             raise AdrServiceError("模型返回空响应", status=502)
         return response

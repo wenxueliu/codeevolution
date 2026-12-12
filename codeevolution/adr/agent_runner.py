@@ -20,9 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..semantic.acp_client import ACPClient, ACPError, ACPTimeoutError
+from ..semantic.acp_llm_client import DEFAULT_ACP_COMMANDS, normalize_provider
+
 MAX_LOG_BYTES = 2_000_000
 KILL_GRACE_SECONDS = 5.0
-RUNNERS = ("dsh", "claude", "codex", "custom")
+RUNNERS = ("acp", "dsh", "claude", "codex", "custom")
 PRESET_COMMANDS: dict[str, list[str]] = {
     # DSH headless reads the task from stdin and emits newline-delimited events.
     "dsh": [
@@ -78,17 +81,45 @@ class AgentOutcome:
     argv: list[str] | None = None
 
 
-def runner_available(runner: str) -> bool:
+def acp_agent_command(settings: dict[str, Any] | None = None) -> list[str]:
+    """Adapter argv for the ACP runner.
+
+    ``command`` is shared with the custom runner: when set it wins, otherwise
+    the provider preset (claude / codex / opencode) is used.
+    """
+    settings = settings or {}
+    raw = str(settings.get("command") or "").strip()
+    if raw:
+        argv = shlex.split(raw)
+        if not argv:
+            raise AgentRunnerError("ACP Agent 命令为空")
+        return argv
+    provider = normalize_provider(settings.get("acp_provider") or "claude")
+    preset = DEFAULT_ACP_COMMANDS.get(provider)
+    if not preset:
+        raise AgentRunnerError(
+            f"不支持的 ACP Agent: {provider or '<empty>'}（可选: claude, codex, opencode）"
+        )
+    return list(preset)
+
+
+def runner_available(runner: str, settings: dict[str, Any] | None = None) -> bool:
     if runner == "custom":
         return True
+    if runner == "acp":
+        try:
+            argv = acp_agent_command(settings)
+        except AgentRunnerError:
+            return False
+        return shutil.which(argv[0]) is not None
     preset = PRESET_COMMANDS.get(runner)
     if not preset:
         return False
     return shutil.which(preset[0]) is not None
 
 
-def available_runners() -> dict[str, bool]:
-    return {name: runner_available(name) for name in RUNNERS}
+def available_runners(settings: dict[str, Any] | None = None) -> dict[str, bool]:
+    return {name: runner_available(name, settings) for name in RUNNERS}
 
 
 def build_agent_argv(
@@ -298,6 +329,245 @@ class AgentProcess:
         return self.wait()
 
 
+class ACPProcess:
+    """One ACP adapter driven as the ADR backtest agent.
+
+    The adapter owns the tools, so there is no argv placeholder or stdin
+    contract: the prompt is the same task hand-off used by the shell runners and
+    the agent reads the task file itself.  ``result.json`` is still submitted
+    with ``adr agent write`` because the structured backtest validation and the
+    audit trail live in this service.
+    """
+
+    def __init__(
+        self,
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        prompt: str,
+        log_path: Path,
+        timeout_seconds: int,
+        idle_timeout_seconds: int,
+        permission_policy: str = "allow_once",
+    ):
+        self.argv = list(command)
+        self.cwd = cwd
+        self.env = env
+        self.prompt = prompt
+        self.log_path = log_path
+        self.timeout_seconds = max(30, int(timeout_seconds))
+        self.idle_timeout_seconds = max(15, int(idle_timeout_seconds))
+        self.permission_policy = (
+            permission_policy
+            if permission_policy in {"allow_once", "deny", "deny_edit"}
+            else "allow_once"
+        )
+        self._client: ACPClient | None = None
+        self._cancel = threading.Event()
+        self._log_bytes = 0
+        self._log_truncated = False
+        self._last_output = time.monotonic()
+        self._lock = threading.Lock()
+
+    @property
+    def pid(self) -> int | None:
+        client = self._client
+        process = client.process if client else None
+        return process.pid if process else None
+
+    def cancel(self) -> None:
+        self._cancel.set()
+        with self._lock:
+            client = self._client
+        if client is not None:
+            try:
+                client.cancel()
+            except ACPError:
+                pass
+
+    def _append(self, chunk: str) -> None:
+        if not chunk or self._log_truncated:
+            return
+        data = chunk.encode("utf-8", errors="replace")
+        if self._log_bytes + len(data) > MAX_LOG_BYTES:
+            remaining = max(0, MAX_LOG_BYTES - self._log_bytes)
+            if remaining:
+                with self.log_path.open("ab") as handle:
+                    handle.write(data[:remaining])
+                self._log_bytes += remaining
+            with self.log_path.open("ab") as handle:
+                handle.write(b"\n[log truncated]\n")
+            self._log_truncated = True
+            return
+        with self.log_path.open("ab") as handle:
+            handle.write(data)
+        self._log_bytes += len(data)
+
+    def _on_update(self, params: dict[str, Any]) -> None:
+        self._last_output = time.monotonic()
+        self._append(_render_update(params))
+
+    def _should_stop(self, started: float) -> tuple[bool, bool, bool]:
+        if self._cancel.is_set():
+            return True, False, False
+        now = time.monotonic()
+        if now - started > self.timeout_seconds:
+            return True, True, False
+        if now - self._last_output > self.idle_timeout_seconds:
+            return True, False, True
+        return False, False, False
+
+    def run(self) -> AgentOutcome:
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.write_text("", encoding="utf-8")
+        started = time.monotonic()
+        timed_out = False
+        idle_timed_out = False
+        result = None
+        failure: BaseException | str | None = None
+        client = ACPClient(
+            self.argv,
+            cwd=str(self.cwd),
+            env=self.env,
+            permission_policy=self.permission_policy,
+            update_handler=self._on_update,
+        )
+        with self._lock:
+            self._client = client
+        try:
+            client.start()
+            client.initialize(timeout=min(120.0, self.timeout_seconds))
+            client.new_session(timeout=min(60.0, self.timeout_seconds))
+            collected: dict[str, Any] = {}
+
+            def turn() -> None:
+                try:
+                    collected["result"] = client.prompt(
+                        self.prompt, timeout=float(self.timeout_seconds)
+                    )
+                except BaseException as error:  # surfaced after the monitor loop
+                    collected["error"] = error
+
+            worker = threading.Thread(
+                target=turn, name="adr-acp-turn", daemon=True
+            )
+            worker.start()
+            while worker.is_alive():
+                worker.join(0.2)
+                stop, hit_timeout, hit_idle = self._should_stop(started)
+                if not stop:
+                    continue
+                timed_out = hit_timeout
+                idle_timed_out = hit_idle
+                client.cancel()
+                # A cooperative adapter answers the cancel; a stuck one is
+                # closed below, which unblocks the prompt thread.
+                worker.join(5.0)
+                break
+            if worker.is_alive():
+                client.close()
+                worker.join(2.0)
+            result = collected.get("result")
+            failure = collected.get("error")
+        except ACPTimeoutError as error:
+            timed_out = True
+            failure = error
+        except (ACPError, OSError) as error:
+            failure = error
+        finally:
+            client.close()
+            with self._lock:
+                self._client = None
+
+        cancelled = self._cancel.is_set()
+        if cancelled:
+            failure = None
+            timed_out = False
+            idle_timed_out = False
+        elif timed_out or idle_timed_out:
+            failure = None
+        if failure is not None and not cancelled:
+            self._append(f"\n[acp error] {failure}\n")
+
+        stop_reason = str(getattr(result, "stop_reason", "") or "")
+        exit_code: int | None
+        if cancelled or timed_out or idle_timed_out:
+            exit_code = None
+        elif result is None:
+            exit_code = 1
+        else:
+            exit_code = 0 if stop_reason == "end_turn" else 1
+        duration_ms = int((time.monotonic() - started) * 1000)
+        return AgentOutcome(
+            exit_code=exit_code,
+            cancelled=cancelled,
+            timed_out=timed_out,
+            idle_timed_out=idle_timed_out,
+            duration_ms=duration_ms,
+            log_truncated=self._log_truncated,
+            argv=list(self.argv),
+        )
+
+
+def _render_update(params: dict[str, Any]) -> str:
+    """Human-readable log line for one ACP session update."""
+    update = params.get("update") if isinstance(params, dict) else None
+    if not isinstance(update, dict):
+        return ""
+    content = update.get("content")
+    text = ""
+    if isinstance(content, dict) and content.get("type") == "text":
+        text = str(content.get("text", ""))
+    elif isinstance(content, list):
+        text = "".join(
+            str(item.get("text", ""))
+            for item in content
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
+    if text:
+        return text
+    tool_call = update.get("toolCall")
+    title = (
+        str(tool_call.get("title") or tool_call.get("kind") or "")
+        if isinstance(tool_call, dict)
+        else ""
+    )
+    if not title:
+        title = str(update.get("title") or "")
+    return f"\n[tool] {title}\n" if title else ""
+
+
+def run_acp_agent(
+    settings: dict[str, Any],
+    *,
+    repo_root: Path,
+    workspace: Path,
+    task_path: Path,
+    log_path: Path,
+    env: dict[str, str],
+    workspace_cli: str,
+    run_id: str,
+    on_process: Any = None,
+) -> AgentOutcome:
+    """Start one ACP adapter for an ADR backtest run."""
+    command = acp_agent_command(settings)
+    prompt = runner_prompt(task_path, workspace, run_id, workspace_cli)
+    process = ACPProcess(
+        command,
+        cwd=workspace,
+        env=env,
+        prompt=prompt,
+        log_path=log_path,
+        timeout_seconds=int(settings.get("timeout_seconds") or 600),
+        idle_timeout_seconds=int(settings.get("idle_timeout_seconds") or 180),
+        permission_policy=str(settings.get("acp_permission_policy") or "allow_once"),
+    )
+    if on_process is not None:
+        on_process(process)
+    return process.run()
+
+
 def run_agent(
     settings: dict[str, Any],
     *,
@@ -311,6 +581,18 @@ def run_agent(
     on_process: Any = None,
 ) -> AgentOutcome:
     """Build, start and await one agent process (sync; called in a worker thread)."""
+    if str(settings.get("runner") or "dsh").strip() == "acp":
+        return run_acp_agent(
+            settings,
+            repo_root=repo_root,
+            workspace=workspace,
+            task_path=task_path,
+            log_path=log_path,
+            env=env,
+            workspace_cli=workspace_cli,
+            run_id=run_id,
+            on_process=on_process,
+        )
     argv, _runner = build_agent_argv(
         settings,
         repo_root=repo_root,
@@ -334,13 +616,16 @@ def run_agent(
 
 
 __all__ = [
+    "ACPProcess",
     "AgentOutcome",
     "AgentProcess",
     "AgentRunnerError",
     "PRESET_COMMANDS",
     "RUNNERS",
+    "acp_agent_command",
     "available_runners",
     "build_agent_argv",
+    "run_acp_agent",
     "run_agent",
     "runner_available",
     "runner_prompt",

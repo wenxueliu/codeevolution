@@ -24,6 +24,29 @@ CodeEvolution 三大子系统：
 - 前端 Vue 3 + Vite（`web/`），后端 FastAPI（`codeevolution/api.py`）
 - **代码解析完全委托 CodeGraph**（`@colbymchenry/codegraph` v0.9.x）：直接读目标仓库 `.codegraph/codegraph.db`（SQLite）取图谱，无需 CodeGraph 服务进程；使用前需在目标仓库先跑 `codegraph init`；覆盖 30+ 语言。
 
+
+## 模型调用（OpenAI 兼容 / ACP）
+
+所有模型调用（ADR 生成、代码/接口解释、业务规则、术语识别、问答、Phase 3 抽取）统一经
+`codeevolution/semantic/client.py` 的 `build_llm_client()` 选择传输方式：
+
+- `provider=openai`（默认）：OpenAI 兼容 HTTP，环境变量 `OPENAI_API_KEY` /
+  `ANTHROPIC_API_KEY`，或页面「LLM 设置」保存到 `~/.codeevolution/llm-config.json`。
+- `provider=acp`：按 [ACP](https://agentclientprotocol.com/)（Agent Client Protocol）通过
+  stdio 适配器执行单轮 prompt：`initialize → session/new → session/prompt → 收集
+  agent_message_chunk → close`。内置适配器预设：
+  `claude`（`npx -y @agentclientprotocol/claude-agent-acp`）、
+  `codex`（`npx -y @agentclientprotocol/codex-acp`）、`opencode`（`opencode acp`），
+  也可配置自定义 argv。适配器只返回文本（忽略 thought chunk），不参与仓库读写：
+  默认权限 `deny`，工作目录默认 `~/.codeevolution/acp-workspace`。
+
+环境变量：`CODEEVOLUTION_LLM_PROVIDER=acp`、`CODEEVOLUTION_ACP_PROVIDER`、
+`CODEEVOLUTION_ACP_COMMAND`、`CODEEVOLUTION_ACP_CWD`、
+`CODEEVOLUTION_ACP_PERMISSION_POLICY`（`deny` / `deny_edit` / `allow_once`，默认 `deny`）、
+`CODEEVOLUTION_ACP_TIMEOUT`（默认 300s）。页面「LLM 设置」的接入方式、Agent、适配器命令、
+会话目录、权限策略、超时与连接测试走同一套配置；ACP 每次调用启动一个适配器进程，
+延迟和成本高于 HTTP，批量解释建议仍使用 OpenAI 兼容端点。
+
 ## 常用命令
 
 ```bash
@@ -161,7 +184,8 @@ ADR 的核心是**用模型生成**，不是读取已有文档：
      导出时随 ADR 进入 `docs/adr`；若草稿此前已审批，内容变化会按「编辑」语义重置审批；
   3. 在 `docs/adr/backtests/` 写入独立报告（导出时重命名为 `<NNNN>-<slug>.backtest.md`），
      并在导出 frontmatter 的 `provenance.backtest` 记录 verdict/confidence/run_id/report。
-  Runner 支持 `dsh`（默认 `dsh headless`）、`claude`、`codex` 与自定义命令，可用
+  Runner 支持 `acp`（ACP 适配器，预设 claude / codex / opencode，也可配置适配器命令）、
+  `dsh`（默认 `dsh headless`）、`claude`、`codex` 与自定义命令，可用
   `adr agent config` 或 `GET/PUT /api/adr/agent-settings` 配置；超时（默认 600s）、空闲超时
   （180s）、并发、失败回落提示词模式、是否写报告、是否使用原生读取工具均可配置。Web 提交表格的「回测」走异步
   run：显示「回测中...」、已耗时、取消与日志入口；无草稿时点击给出「先生成草稿」提示，

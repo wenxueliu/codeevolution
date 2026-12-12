@@ -11,7 +11,7 @@ Set OPENAI_API_KEY in the environment.
 Model can be overridden via CODEEVOLUTION_LLM_MODEL.
 """
 
-from .semantic.client import OpenAILLMClient
+from .semantic.client import build_llm_client
 from .semantic.config import get_llm_config
 from .semantic.json_parser import parse_json
 from .semantic.models import ErrorScenario, StateMachineDef
@@ -41,7 +41,7 @@ def _call_llm(
     if not config:
         return None
 
-    return OpenAILLMClient(config).complete(prompt, max_tokens, temperature)
+    return build_llm_client(config).complete(prompt, max_tokens, temperature)
 
 
 def _parse_json(content: str | None) -> dict | None:

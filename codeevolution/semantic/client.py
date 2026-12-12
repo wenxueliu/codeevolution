@@ -21,6 +21,22 @@ class LLMClient(Protocol):
     ) -> str | None: ...
 
 
+def build_llm_client(config: dict) -> LLMClient:
+    """Select the transport declared by the configuration.
+
+    ``provider="acp"`` drives an ACP agent over stdio (see
+    ``semantic/acp_llm_client.py``); anything else keeps the OpenAI-compatible
+    HTTP adapter.  Every call site must go through this factory so the switch
+    applies to ADR, explanations and knowledge extraction alike.
+    """
+    provider = str(config.get("provider") or "openai").strip().lower()
+    if provider == "acp":
+        from .acp_llm_client import ACPLLMClient
+
+        return ACPLLMClient(config)
+    return OpenAILLMClient(config)
+
+
 def _int_or_none(value) -> int | None:
     if value in (None, ""):
         return None
