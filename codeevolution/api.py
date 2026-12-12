@@ -933,13 +933,54 @@ def retire_analysis_scope(scope_id: str):
         raise HTTPException(409, str(error)) from error
 
 
+def repository_index_state(registered_path: str) -> str:
+    """Report what the console can actually claim about a registered path.
+
+    The Home card is the surface that first earns the user's trust, so the
+    state has to come from the filesystem rather than from a default.
+    """
+    path = Path(registered_path).expanduser()
+    try:
+        if not path.is_dir():
+            return "missing"
+        if not (path / ".git").exists():
+            return "not_git"
+        if not (path / ".codegraph" / "codegraph.db").is_file():
+            return "no_index"
+    except OSError:
+        return "missing"
+    return "ready"
+
+
 @app.get("/api/scopes/{scope_id}/members")
 def list_analysis_scope_members(scope_id: str):
     try:
         members = get_catalog_service().list_members(scope_id)
     except KeyError as error:
         raise HTTPException(404, "scope not found") from error
-    return {"members": [_resource(item) for item in members]}
+    payload = []
+    for item in members:
+        data = _resource(item)
+        data["index_state"] = repository_index_state(item.registered_path)
+        payload.append(data)
+    return {"members": payload}
+
+
+@app.get("/api/repository-members/preflight", include_in_schema=False)
+def preflight_repository_path(path: str = Query("", min_length=1)):
+    """Validate a path before it becomes a registration (Home add form)."""
+    candidate = Path(path).expanduser()
+    try:
+        resolved = str(candidate.resolve())
+    except OSError:
+        resolved = str(candidate)
+    if not candidate.is_dir():
+        return {"path": resolved, "state": "missing", "ok": False}
+    if not (candidate / ".git").exists():
+        return {"path": resolved, "state": "not_git", "ok": False}
+    if not (candidate / ".codegraph" / "codegraph.db").is_file():
+        return {"path": resolved, "state": "no_index", "ok": True}
+    return {"path": resolved, "state": "ready", "ok": True}
 
 
 @app.post("/api/scopes/{scope_id}/members", status_code=201)

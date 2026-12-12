@@ -2,7 +2,7 @@
   <div class="app">
     <nav class="nav" :class="{ 'is-open': menuOpen }">
       <div class="nav-brand">
-        <router-link to="/">CodeEvolution</router-link>
+        <router-link to="/" :aria-current="$route.name === 'home' ? 'page' : null">CodeEvolution</router-link>
         <span class="nav-subtitle">{{ t('代码仓功能演进分析') }}</span>
       </div>
       <div id="primary-navigation" class="nav-menu">
@@ -92,7 +92,7 @@ export default {
   height: 52px; flex-shrink: 0;
 }
 .nav-brand { display: flex; align-items: baseline; gap: 12px; }
-.nav-brand a { color: #e94560; text-decoration: none; font-size: 18px; font-weight: 700; }
+.nav-brand a { color: #f05a74; text-decoration: none; font-size: 18px; font-weight: 700; }
 .nav-subtitle { font-size: 12px; color: #888; }
 .nav-menu { display: contents; }
 .nav-links { display: flex; gap: 20px; }
@@ -107,7 +107,7 @@ export default {
 .main { flex: 1; padding: 24px; max-width: 1400px; width: 100%; margin: 0 auto; }
 .request-error { margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; background: #f8d7da; color: #721c24; }
 .request-loading { margin-bottom: 12px; color: #666; font-size: 13px; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #5c9ded; outline-offset: 2px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 @media (max-width: 900px) {
   .nav { padding: 0 14px; }
   .nav-subtitle, .nav-repo { display: none; }
@@ -145,7 +145,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .locale-button { margin-left: 0; min-height: 40px; padding: 6px 16px; }
   .nav-menu-button {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 42px; height: 38px; margin-left: auto;
+    width: 44px; height: 44px; margin-left: auto;
     border: 1px solid #4b4b61; border-radius: 8px;
     background: transparent; color: #fff; font-size: 20px; line-height: 1;
     cursor: pointer;

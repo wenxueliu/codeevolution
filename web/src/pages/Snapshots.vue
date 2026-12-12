@@ -43,7 +43,7 @@
         </div>
       </section>
 
-      <section v-for="scope in scopes" :key="scope.id" class="snapshot-scope">
+      <section v-for="scope in scopes" :key="scope.id" class="snapshot-scope" :data-scope-id="scope.id">
         <h2>{{ scope.name }}</h2>
         <div v-if="isMobile" class="member-cards">
           <label class="member-select-all">
@@ -157,6 +157,18 @@ export default {
         }
         this.scopes = scopes
         this.selectedIds = this.selectedIds.filter(id => this.memberIds.includes(id))
+        const requestedScope = this.$route?.query?.scope
+        if (requestedScope) {
+          const target = scopes.find(scope => scope.id === requestedScope)
+          if (target) {
+            this.selectedIds = target.members.map(member => member.id)
+            this.$nextTick(() => {
+              const rows = Array.from(this.$el?.querySelectorAll?.('[data-scope-id]') || [])
+              const row = rows.find(element => element.getAttribute('data-scope-id') === requestedScope)
+              row?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+            })
+          }
+        }
         const members = scopes.flatMap(scope => scope.members)
         const context = readNavigationContext()
         const current = members.find(member => member.current_snapshot_id === context.snapshotId)

@@ -10,6 +10,7 @@ import GraphView from '../src/pages/GraphView.vue'
 import Terms from '../src/pages/Terms.vue'
 import RepositoryAssistant from '../src/components/RepositoryAssistant.vue'
 import LLMSettings from '../src/components/LLMSettings.vue'
+import { setLocale } from '../src/i18n.js'
 
 const { mermaidRun } = vi.hoisted(() => ({ mermaidRun: vi.fn() }))
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), run: mermaidRun } }))
@@ -20,7 +21,7 @@ const RouterLink = {
     href() {
       if (typeof this.to === 'string') return this.to
       const params = this.to?.params || {}
-      if (this.to?.name === 'snapshots') return '/snapshots'
+      if (this.to?.name === 'snapshots') return `/snapshots${this.to?.query?.scope ? `?scope=${this.to.query.scope}` : ''}`
       if (this.to?.name === 'graph-view') return params.viewId ? `/graph-views/${params.viewId}` : '/graph-views'
       if (this.to?.name === 'knowledge') {
         const snapshotId = this.to?.query?.snapshot_id
@@ -387,28 +388,83 @@ describe('repository and knowledge pages', () => {
     wrapper.unmount()
   })
 
-  it('loads grouped repositories, navigates, cancels and confirms removal', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  it('loads grouped repositories, navigates scoped, cancels and confirms removal', async () => {
     const { wrapper, api } = mountPage(Home, {
       '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
       '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/mall' }, { id: 'member-web', display_name: 'mall-web', registered_path: '/mall-web' }] },
     })
     await flushPromises()
     expect(wrapper.text()).toContain('mall-web')
-    expect(wrapper.find('.repo-link').attributes('href')).toBe('/snapshots')
-    await wrapper.find('.remove-button').trigger('click')
+    expect(wrapper.find('.repo-link').attributes('href')).toBe('/snapshots?scope=scope-mall')
+    await wrapper.find('.danger-text').trigger('click')
     expect(api.delete).not.toHaveBeenCalled()
-    await wrapper.find('.remove-button').trigger('click')
+    expect(wrapper.find('.dialog').exists()).toBe(true)
+    await wrapper.find('.dialog .secondary').trigger('click')
+    expect(wrapper.find('.dialog').exists()).toBe(false)
+    expect(api.delete).not.toHaveBeenCalled()
+    await wrapper.find('.danger-text').trigger('click')
+    await wrapper.findAll('.dialog button')[1].trigger('click')
     await flushPromises()
-    expect(confirm).toHaveBeenCalledTimes(2)
     expect(api.delete).toHaveBeenCalledWith('/api/scopes/scope-mall')
     expect(wrapper.text()).toContain('还没有代码仓')
+  })
+
+  it('renders the repository intake page fully in English', async () => {
+    setLocale('en')
+    const { wrapper } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
+      '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall', index_state: 'ready' }] },
+    })
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('Add repository')
+    expect(text).toContain('Index ready')
+    expect(text).not.toMatch(/[\u4e00-\u9fff]/)
+    setLocale('zh')
+  })
+
+  it('runs analysis for every member of a scope and carries the scope into Snapshots', async () => {
+    const { wrapper, api } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
+      '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall' }, { id: 'member-web', display_name: 'mall-web', registered_path: '/workspace/mall-web' }] },
+      '/api/analysis-runs': { run: { id: 'run-9' } },
+    })
+    await flushPromises()
+    await wrapper.find('[data-testid="run-analysis"]').trigger('click')
+    await flushPromises()
+    expect(api.request).toHaveBeenCalledWith('/api/analysis-runs', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ member_ids: ['member-mall', 'member-web'] }),
+    }))
+    expect(wrapper.vm.$router.push).toHaveBeenCalledWith({ name: 'snapshots', query: { scope: 'scope-mall' } })
+    expect(window.sessionStorage.getItem('codeevolution:last-analysis-run-id')).toBe('run-9')
+  })
+
+  it('disables analysis for a scope without repositories', async () => {
+    const { wrapper, api } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-empty', name: 'empty' }] },
+      '/api/scopes/scope-empty/members': { members: [] },
+    })
+    await flushPromises()
+    const button = wrapper.find('[data-testid="run-analysis"]')
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('此 Scope 还没有代码仓')
+  })
+
+  it('marks a member without a code graph instead of claiming the index is ready', async () => {
+    const { wrapper } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
+      '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall', index_state: 'no_index' }] },
+    })
+    await flushPromises()
+    expect(wrapper.find('.state-chip').text()).toBe('未初始化索引')
+    expect(wrapper.find('.state-chip').classes()).toContain('state-no_index')
   })
 
   it('registers a repository from the empty-state workflow', async () => {
     const { wrapper, api } = mountPage(Home, { '/api/scopes': { scopes: [] } })
     await flushPromises()
-    await wrapper.find('.empty-state button').trigger('click')
+    await wrapper.find('.empty-actions .primary').trigger('click')
     await wrapper.findAll('.register-form input')[0].setValue('shop')
     await wrapper.findAll('.register-form input')[1].setValue('/workspace/shop')
     api.request.mockImplementation(async (path) => {
@@ -930,7 +986,7 @@ describe('repository and knowledge pages', () => {
   it('renders repository and knowledge empty variants', async () => {
     const { wrapper: home } = mountPage(Home, { '/api/scopes': { scopes: [{ id: 'scope-empty', name: 'empty' }] }, '/api/scopes/scope-empty/members': { members: [] } })
     await flushPromises()
-    expect(home.text()).toContain('查看 Snapshots')
+    expect(home.text()).toContain('此 Scope 还没有代码仓')
 
     const { wrapper: knowledge } = mountPage(Knowledge, { '/api/knowledge': null }, { repoName: 'empty' })
     await flushPromises()
@@ -938,6 +994,19 @@ describe('repository and knowledge pages', () => {
     await knowledge.vm.$nextTick()
     expect(knowledge.text()).toContain('暂无知识数据')
   })
+  it('preselects the scope handed over from Home', async () => {
+    const { wrapper } = mountPage(Snapshots, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }, { id: 'scope-other', name: 'other' }] },
+      '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall' }] },
+      '/api/scopes/scope-other/members': { members: [{ id: 'member-other', display_name: 'other', registered_path: '/workspace/other' }] },
+      '/api/repository-members/member-mall/snapshots': { items: [] },
+      '/api/repository-members/member-other/snapshots': { items: [] },
+    }, {}, { query: { scope: 'scope-mall' } })
+    await flushPromises()
+    expect(wrapper.vm.selectedIds).toEqual(['member-mall'])
+    expect(wrapper.find('[data-scope-id="scope-mall"]').exists()).toBe(true)
+  })
+
   it('saves member aliases and base path from the communication settings dialog', async () => {
     const { wrapper, api } = mountPage(Snapshots, {
       '/api/scopes': { scopes: [{ id: 'scope-shop', name: 'shop' }] },

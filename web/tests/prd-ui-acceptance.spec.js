@@ -68,7 +68,7 @@ describe('PRD UI acceptance journey', () => {
   it('UI-001 enters repository registration from the empty state', async () => {
     const { wrapper } = mountUi(Home, { '/api/scopes': { scopes: [] } })
     await flushPromises()
-    await wrapper.find('.empty-state .action-btn').trigger('click')
+    await wrapper.find('.empty-state .primary').trigger('click')
     expect(wrapper.find('[data-testid="register-form"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="repository-name"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="repository-path"]').exists()).toBe(true)
@@ -321,7 +321,7 @@ describe('PRD UI acceptance journey', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain('network offline')
-    await wrapper.find('.action-btn').trigger('click')
+    await wrapper.find('.inline-error button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).not.toContain('network offline')
   })
