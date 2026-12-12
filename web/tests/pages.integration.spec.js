@@ -396,13 +396,15 @@ describe('repository and knowledge pages', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('mall-web')
     expect(wrapper.find('.repo-link').attributes('href')).toBe('/snapshots?scope=scope-mall')
-    await wrapper.find('.danger-text').trigger('click')
+    await wrapper.find('.icon-button').trigger('click')
+    await wrapper.find('.row-menu .menu-danger').trigger('click')
     expect(api.delete).not.toHaveBeenCalled()
     expect(wrapper.find('.dialog').exists()).toBe(true)
     await wrapper.find('.dialog .secondary').trigger('click')
     expect(wrapper.find('.dialog').exists()).toBe(false)
     expect(api.delete).not.toHaveBeenCalled()
-    await wrapper.find('.danger-text').trigger('click')
+    await wrapper.find('.icon-button').trigger('click')
+    await wrapper.findAll('.row-menu button')[1].trigger('click')
     await wrapper.findAll('.dialog button')[1].trigger('click')
     await flushPromises()
     expect(api.delete).toHaveBeenCalledWith('/api/scopes/scope-mall')
@@ -417,7 +419,7 @@ describe('repository and knowledge pages', () => {
     })
     await flushPromises()
     const text = wrapper.text()
-    expect(text).toContain('Add repository')
+    expect(text).toContain('Connect a service')
     expect(text).toContain('Index ready')
     expect(text).not.toMatch(/[\u4e00-\u9fff]/)
     setLocale('zh')
@@ -436,8 +438,8 @@ describe('repository and knowledge pages', () => {
       method: 'POST',
       body: JSON.stringify({ member_ids: ['member-mall', 'member-web'] }),
     }))
-    expect(wrapper.vm.$router.push).toHaveBeenCalledWith({ name: 'snapshots', query: { scope: 'scope-mall' } })
     expect(window.sessionStorage.getItem('codeevolution:last-analysis-run-id')).toBe('run-9')
+    expect(wrapper.vm.$router.push).not.toHaveBeenCalled()
   })
 
   it('disables analysis for a scope without repositories', async () => {
@@ -457,16 +459,21 @@ describe('repository and knowledge pages', () => {
       '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall', index_state: 'no_index' }] },
     })
     await flushPromises()
-    expect(wrapper.find('.state-chip').text()).toBe('未初始化索引')
-    expect(wrapper.find('.state-chip').classes()).toContain('state-no_index')
+    expect(wrapper.find('.chip-state').text()).toBe('未初始化索引')
+    expect(wrapper.find('.chip-dot').classes()).toContain('dot-no_index')
   })
 
   it('registers a repository from the empty-state workflow', async () => {
-    const { wrapper, api } = mountPage(Home, { '/api/scopes': { scopes: [] } })
+    const { wrapper, api } = mountPage(Home, {
+      '/api/scopes': { scopes: [] },
+      '/api/repository-members/preflight': { path: '/workspace/shop', state: 'ready', ok: true },
+    })
     await flushPromises()
     await wrapper.find('.empty-actions .primary').trigger('click')
     await wrapper.findAll('.register-form input')[0].setValue('shop')
     await wrapper.findAll('.register-form input')[1].setValue('/workspace/shop')
+    await wrapper.findAll('.register-form input')[1].trigger('blur')
+    await flushPromises()
     api.request.mockImplementation(async (path) => {
       if (path === '/api/scopes') return { scope: { id: 'scope-shop', name: 'shop' } }
       return { member: { id: 'member-shop' } }
@@ -483,12 +490,13 @@ describe('repository and knowledge pages', () => {
       '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall' }] },
     })
     await flushPromises()
+    await wrapper.find('.icon-button').trigger('click')
     await wrapper.find('[data-testid="add-member"]').trigger('click')
     const input = wrapper.find('[data-testid="member-repository-path"]')
     await input.setValue('/workspace/mall-admin-web')
     expect(input.element.value).toBe('/workspace/mall-admin-web')
 
-    await wrapper.find('[data-testid="confirm-member-repository"]').trigger('click')
+    await wrapper.find('.member-add').trigger('submit')
     await flushPromises()
     expect(api.request).toHaveBeenCalledWith('/api/scopes/scope-mall/members', expect.objectContaining({
       method: 'POST',

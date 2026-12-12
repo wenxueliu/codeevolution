@@ -14,7 +14,7 @@
         <div class="nav-right">
           <span v-if="repoName" class="nav-repo">{{ repoName }}</span>
           <button class="llm-settings-button" type="button" @click="menuOpen = false; settingsOpen = true">{{ t('LLM 设置') }}</button>
-          <button class="locale-button" type="button" :aria-label="t(locale === 'zh' ? '切换到英文' : '切换到中文')" @click="menuOpen = false; toggleLanguage()">{{ locale === 'zh' ? 'EN' : '中' }}</button>
+          <button class="locale-button" type="button" :aria-label="(locale === 'zh' ? 'EN — ' : '中 — ') + t(locale === 'zh' ? '切换到英文' : '切换到中文')" @click="menuOpen = false; toggleLanguage()">{{ locale === 'zh' ? 'EN' : '中' }}</button>
         </div>
       </div>
       <button
@@ -73,7 +73,12 @@ export default {
   methods: {
     t,
     toggleLanguage() { setLocale(this.locale === 'zh' ? 'en' : 'zh') },
-    toggleMenu() { this.menuOpen = !this.menuOpen },
+    toggleMenu() {
+      this.menuOpen = !this.menuOpen
+      if (this.menuOpen) {
+        this.$nextTick(() => this.$el.querySelector('.nav-menu .nav-links a')?.focus())
+      }
+    },
     onKeydown(event) { if (event.key === 'Escape' && this.menuOpen) this.menuOpen = false },
     refreshLocale(event) { this.locale = event?.detail || locale.value },
     refreshNavigationContext(event) {
@@ -92,7 +97,7 @@ export default {
   height: 52px; flex-shrink: 0;
 }
 .nav-brand { display: flex; align-items: baseline; gap: 12px; }
-.nav-brand a { color: #f05a74; text-decoration: none; font-size: 18px; font-weight: 700; }
+.nav-brand a { color: #f05a74; text-decoration: none; font-size: 18px; font-weight: 700; display: inline-block; padding: 4px 0; }
 .nav-subtitle { font-size: 12px; color: #888; }
 .nav-menu { display: contents; }
 .nav-links { display: flex; gap: 20px; }
@@ -107,7 +112,14 @@ export default {
 .main { flex: 1; padding: 24px; max-width: 1400px; width: 100%; margin: 0 auto; }
 .request-error { margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; background: #f8d7da; color: #721c24; }
 .request-loading { margin-bottom: 12px; color: #666; font-size: 13px; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+  /* Two-tone ring: the white band carries the indicator on the dark nav (15:1),
+     the blue band carries it on light surfaces (6.15:1). One of the two always
+     clears WCAG 2.2 SC 1.4.11. */
+  box-shadow: 0 0 0 2px #ffffff;
+}
 @media (max-width: 900px) {
   .nav { padding: 0 14px; }
   .nav-subtitle, .nav-repo { display: none; }

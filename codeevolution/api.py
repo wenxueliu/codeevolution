@@ -151,13 +151,24 @@ class UiCheckpointRequest(BaseModel):
 
 
 class LLMConfigRequest(BaseModel):
-    model: str = Field(min_length=1, max_length=200)
+    provider: str | None = Field(default=None, pattern="^(openai|acp)$")
+    model: str = Field(default="", max_length=200)
     api_base: str = Field(default="", max_length=1000)
     api_key: str | None = Field(default=None, max_length=4000)
     disable_thinking: bool | None = Field(default=None)
     disable_ssl_verification: bool | None = Field(default=None)
     context_window: int | None = Field(default=None, ge=1, le=1_000_000)
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
+    # ACP transport (provider="acp"); the adapter command wins over the preset.
+    acp_provider: str | None = Field(
+        default=None, pattern="^(claude|codex|opencode|custom)$"
+    )
+    acp_command: str | None = Field(default=None, max_length=4000)
+    acp_cwd: str | None = Field(default=None, max_length=1000)
+    acp_permission_policy: str | None = Field(
+        default=None, pattern="^(deny|allow_once|deny_edit)$"
+    )
+    acp_timeout_seconds: int | None = Field(default=None, ge=10, le=3600)
 
 
 class KnowledgeExtractionRequest(BaseModel):
@@ -255,8 +266,13 @@ class AdrBacktestBatchRequest(BaseModel):
 
 
 class AdrAgentSettingsRequest(BaseModel):
-    runner: str | None = Field(default=None, pattern="^(dsh|claude|codex|custom)$")
+    runner: str | None = Field(
+        default=None, pattern="^(acp|dsh|claude|codex|custom)$"
+    )
     command: str | None = Field(default=None, max_length=4000)
+    acp_provider: str | None = Field(
+        default=None, pattern="^(claude|codex|opencode)$"
+    )
     timeout_seconds: int | None = Field(default=None, ge=30, le=3600)
     idle_timeout_seconds: int | None = Field(default=None, ge=15, le=1800)
     max_concurrency: int | None = Field(default=None, ge=1, le=8)
@@ -521,11 +537,11 @@ def get_chat_service() -> ChatService:
         return injected
     llm_client = dependencies.get("llm_client")
     if llm_client is None:
-        from .semantic.client import OpenAILLMClient
+        from .semantic.client import build_llm_client
         from .semantic.config import get_llm_config
 
         config = get_llm_config()
-        llm_client = OpenAILLMClient(config) if config else None
+        llm_client = build_llm_client(config) if config else None
 
     def resolve_members(repo: str):
         entry = get_repo(repo)
@@ -559,11 +575,11 @@ def get_term_service() -> TermRecognitionService:
         return injected
     llm_client = dependencies.get("term_llm_client")
     if llm_client is None:
-        from .semantic.client import OpenAILLMClient
+        from .semantic.client import build_llm_client
         from .semantic.config import get_llm_config
 
         config = get_llm_config()
-        llm_client = OpenAILLMClient(config) if config else None
+        llm_client = build_llm_client(config) if config else None
     return TermRecognitionService(get_term_store(), llm_client=llm_client)
 
 
@@ -952,16 +968,37 @@ def repository_index_state(registered_path: str) -> str:
     return "ready"
 
 
+def repository_snapshot_summary(store, member_id: str) -> dict | None:
+    """Summarise the published snapshot so the console never claims more than it holds."""
+    current = store.get_current_snapshot(member_id)
+    if current is None:
+        return None
+    return {
+        "id": current.id,
+        "captured_at": current.captured_at,
+        "dirty": bool(current.dirty),
+        "completeness": current.analysis_completeness,
+    }
+
+
 @app.get("/api/scopes/{scope_id}/members")
 def list_analysis_scope_members(scope_id: str):
     try:
         members = get_catalog_service().list_members(scope_id)
     except KeyError as error:
         raise HTTPException(404, "scope not found") from error
+    store = get_snapshot_runtime().store
     payload = []
     for item in members:
         data = _resource(item)
         data["index_state"] = repository_index_state(item.registered_path)
+        try:
+            data["snapshot"] = repository_snapshot_summary(store, item.id)
+            data["last_attempt"] = store.latest_attempt_for_member(item.id)
+        except Exception:  # a broken row must read as unknown, never as success
+            data["snapshot"] = None
+            data["last_attempt"] = None
+            data["status_error"] = True
         payload.append(data)
     return {"members": payload}
 
@@ -2144,14 +2181,16 @@ def llm_status():
 
 @app.get("/api/llm-config")
 def get_llm_settings():
-    from .semantic.config import get_environment_llm_config
+    from .semantic.config import get_environment_llm_config, get_llm_provider
 
     environment = get_environment_llm_config()
     stored = get_llm_config_store().load()
     effective = environment or stored
-    return {
+    provider = get_llm_provider(effective)
+    response = {
         "available": effective is not None,
         "source": "environment" if environment else ("page" if stored else "none"),
+        "provider": provider,
         "model": effective.get("model", "") if effective else "",
         "api_base": effective.get("api_base", "") if effective else "",
         "disable_thinking": bool(effective and effective.get("disable_thinking", True)),
@@ -2164,6 +2203,19 @@ def get_llm_settings():
         "stored_configured": stored is not None,
         "environment_override": environment is not None,
     }
+    if provider == "acp" and effective:
+        response.update(
+            {
+                "acp_provider": effective.get("acp_provider", ""),
+                "acp_command": effective.get("acp_command", ""),
+                "acp_cwd": effective.get("acp_cwd", ""),
+                "acp_permission_policy": effective.get(
+                    "acp_permission_policy", "deny"
+                ),
+                "acp_timeout_seconds": effective.get("acp_timeout_seconds", 300),
+            }
+        )
+    return response
 
 
 @app.put("/api/llm-config")
@@ -2180,15 +2232,23 @@ def save_llm_settings(request: LLMConfigRequest):
 
     try:
         payload = {
-                "model": request.model,
-                "api_base": request.api_base,
-                "api_key": api_key,
+            "provider": keep_or_take(
+                "provider", current.get("provider") or "openai"
+            ),
+            "model": keep_or_take("model", current.get("model", "")),
+            "api_base": keep_or_take("api_base", current.get("api_base", "")),
+            "api_key": api_key,
         }
         for field in (
             "disable_thinking",
             "disable_ssl_verification",
             "context_window",
             "max_output_tokens",
+            "acp_provider",
+            "acp_command",
+            "acp_cwd",
+            "acp_permission_policy",
+            "acp_timeout_seconds",
         ):
             if field in provided or field in current:
                 payload[field] = keep_or_take(field, current.get(field))
@@ -2197,7 +2257,7 @@ def save_llm_settings(request: LLMConfigRequest):
         if isinstance(error, OSError):
             raise HTTPException(500, "LLM 配置保存失败，请检查数据目录权限") from error
         raise HTTPException(400, str(error)) from error
-    return {"ok": True, "api_key_configured": True}
+    return {"ok": True, "api_key_configured": bool(api_key)}
 
 
 @app.delete("/api/llm-config")
@@ -2207,8 +2267,8 @@ def delete_llm_settings():
 
 @app.post("/api/llm-config/test")
 def test_llm_settings():
-    from .semantic.client import OpenAILLMClient
-    from .semantic.config import get_llm_config
+    from .semantic.client import build_llm_client
+    from .semantic.config import get_llm_config, get_llm_provider
 
     config = get_llm_config()
     if not config:
@@ -2216,7 +2276,7 @@ def test_llm_settings():
     # Reasoning models spend tokens on reasoning_content before emitting
     # content; an 8-token budget is consumed entirely by reasoning, yielding
     # an empty content. 128 tokens gives the probe headroom to actually answer.
-    content = OpenAILLMClient(config).complete("Reply with exactly: OK", 128, 0)
+    content = build_llm_client(config).complete("Reply with exactly: OK", 128, 0)
     if not content:
         raise HTTPException(502, "LLM 未返回内容，请检查模型与服务地址")
     try:
@@ -2225,7 +2285,12 @@ def test_llm_settings():
         parsed = None
     if isinstance(parsed, dict) and parsed.get("error"):
         raise HTTPException(502, f"连接失败：{parsed['error']}")
-    return {"ok": True, "message": "连接成功", "model": config["model"]}
+    return {
+        "ok": True,
+        "message": "连接成功",
+        "model": config.get("model", ""),
+        "provider": get_llm_provider(config),
+    }
 
 
 @app.get("/api/knowledge")
@@ -3320,7 +3385,7 @@ def _build_explanation_service(captured_dependencies=None):
         return factory()
     from .application.explanation_generation_service import ExplanationGenerationService
     from .infrastructure.explanation_source import SnapshotExplanationSource
-    from .semantic.client import OpenAILLMClient
+    from .semantic.client import build_llm_client
     from .semantic.config import get_llm_config
     from .semantic.explanation_service import ExplanationSemanticService
 
@@ -3330,7 +3395,7 @@ def _build_explanation_service(captured_dependencies=None):
     return ExplanationGenerationService(
         dependencies.get("explanation_snapshot_store") or get_explanation_snapshot_store(),
         SnapshotExplanationSource(dependencies.get("snapshot_query_service") or get_snapshot_query_service()),
-        ExplanationSemanticService(OpenAILLMClient(config)),
+        ExplanationSemanticService(build_llm_client(config)),
         config["model"],
     )
 

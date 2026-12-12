@@ -78,11 +78,14 @@ describe('PRD UI acceptance journey', () => {
     const { wrapper, api } = mountUi(Home, {
       '/api/scopes': scopeResponse(),
       '/api/scopes/scope-shop/members': memberResponse(),
+      '/api/repository-members/preflight': { path: '/workspace/shop', state: 'ready', ok: true },
     })
     await flushPromises()
     await wrapper.find('[data-testid="add-repository"]').trigger('click')
     await wrapper.find('[data-testid="repository-name"]').setValue('shop')
     await wrapper.find('[data-testid="repository-path"]').setValue('/workspace/shop')
+    await wrapper.find('[data-testid="repository-path"]').trigger('blur')
+    await flushPromises()
     await wrapper.find('[data-testid="register-form"]').trigger('submit')
     await flushPromises()
     expect(api.request).toHaveBeenCalledWith('/api/scopes/scope-shop/members', expect.objectContaining({

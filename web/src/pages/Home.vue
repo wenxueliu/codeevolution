@@ -5,12 +5,15 @@
         <h1>{{ t('代码仓') }}</h1>
         <p>{{ t('每个服务是一个 Scope，可包含多个代码仓。') }}</p>
       </div>
-      <button class="primary" data-testid="add-repository" type="button" @click="toggleRegister">
-        {{ t('添加代码仓') }}
-      </button>
+      <div class="header-actions">
+        <a class="text-link" :href="readmeUrl" target="_blank" rel="noopener">{{ t('安装与使用文档') }}</a>
+        <button class="primary" data-testid="add-repository" type="button" aria-controls="register-form" :aria-expanded="showRegister ? 'true' : 'false'" @click="toggleRegister">
+          {{ t('接入新服务') }}
+        </button>
+      </div>
     </div>
 
-    <form v-if="showRegister" data-testid="register-form" class="register-form" @submit.prevent="registerRepo">
+    <form v-if="showRegister" id="register-form" data-testid="register-form" class="register-form" @submit.prevent="registerRepo">
       <div class="form-fields">
         <label class="field">
           <span class="field-label">{{ t('Scope 名称') }}</span>
@@ -23,8 +26,10 @@
             v-model.trim="newRepo.path"
             required
             :placeholder="t('例如：/workspace/mall')"
-            :aria-invalid="pathCheck && pathCheck.state === 'missing' ? 'true' : 'false'"
+            :aria-invalid="pathError ? 'true' : 'false'"
+            aria-describedby="path-hint"
             @blur="preflight"
+            @input="pathCheck = null"
           />
         </label>
         <div class="form-actions">
@@ -34,12 +39,10 @@
           </button>
         </div>
       </div>
-      <p class="form-note">{{ t('注册只保存路径，不会修改代码仓。路径需是 Git 仓库，建议先在该仓库运行 codegraph init。') }}</p>
-      <p v-if="pathCheck && pathCheck.state !== 'ready' && pathCheck.state !== 'no_index'" class="field-error" role="alert">
-        {{ pathCheck.state === 'missing' ? t('路径不存在或不是目录。') : t('该路径不是 Git 仓库。') }}
-      </p>
+      <p id="path-hint" class="form-note">{{ t('注册只保存路径，不会修改代码仓。分析时会自动初始化并同步 CodeGraph。') }}</p>
+      <p v-if="pathError" class="field-error" role="alert">{{ pathError }}</p>
       <p v-else-if="pathCheck && pathCheck.state === 'no_index'" class="field-hint">
-        {{ t('Git 仓库已识别；尚未生成代码图谱，注册后需先运行 codegraph init。') }}
+        {{ t('Git 仓库已识别；分析时会在该仓库初始化 CodeGraph。') }}
       </p>
     </form>
 
@@ -48,108 +51,162 @@
       <span>{{ loadError.message }}</span>
       <button class="secondary sm" type="button" @click="loadRepos">{{ t('重新加载') }}</button>
     </div>
-    <p v-else-if="loadingScopes && !repos.length" class="loading-line" role="status">{{ t('正在加载代码仓') }}</p>
+    <p v-else-if="loadingScopes && !scopes.length" class="loading-line" role="status">{{ t('正在加载代码仓') }}</p>
 
-    <div v-else-if="!repos.length" class="empty-state">
+    <div v-else-if="!scopes.length" class="empty-state">
       <h2>{{ t('还没有代码仓') }}</h2>
       <ol class="steps">
         <li>
-          <span class="step-title">{{ t('1 初始化代码图谱') }}</span>
+          <span class="step-title">{{ t('1 安装并初始化代码图谱') }}</span>
           <div class="cmd-row">
-            <code>codegraph init</code>
+            <code>npm i -g @colbymchenry/codegraph &amp;&amp; codegraph init</code>
             <button class="secondary sm" type="button" @click="copyCommand">{{ copied ? t('已复制') : t('复制') }}</button>
           </div>
-          <span class="step-hint">{{ t('在目标仓库根目录执行。') }}</span>
+          <span class="step-hint">{{ t('在目标仓库根目录执行；之后每次分析会自行同步。') }}</span>
         </li>
         <li><span class="step-title">{{ t('2 添加代码仓') }}</span>
           <span class="step-hint">{{ t('填写绝对路径；一个 Scope 可包含多个代码仓。') }}</span></li>
         <li><span class="step-title">{{ t('3 运行分析') }}</span>
-          <span class="step-hint">{{ t('发布快照后，在快照与知识中心查看可定位的证据。') }}</span></li>
+          <span class="step-hint">{{ t('发布快照后，在这里直接查看证据。') }}</span></li>
       </ol>
       <div class="empty-actions">
-        <button class="primary" type="button" @click="toggleRegister">{{ t('添加代码仓') }}</button>
-        <a class="text-link" :href="readmeUrl" target="_blank" rel="noopener">{{ t('查看 README') }}</a>
+        <button class="primary" type="button" @click="toggleRegister">{{ t('接入新服务') }}</button>
+        <a class="text-link" :href="readmeUrl" target="_blank" rel="noopener">{{ t('安装与使用文档') }}</a>
       </div>
     </div>
 
-    <ul v-else class="scope-list">
-      <li v-for="scope in repos" :key="scope.id" class="scope-row">
-        <div class="scope-main">
-          <div class="scope-head">
-            <h2>
-              <router-link class="repo-link" :to="scopeLink(scope)" :aria-label="t('查看 {name} 的快照', { name: scope.name })">{{ scope.name }}</router-link>
-            </h2>
-            <span class="scope-count">{{ countLabel(scope) }}</span>
-          </div>
+    <div v-else class="scope-table">
+      <p class="sr-only">{{ t('每行是一个服务：包含代码仓、索引状态、最新快照与下一步操作。') }}</p>
+      <div class="table-head" aria-hidden="true">
+        <span>{{ t('服务') }}</span>
+        <span>{{ t('代码仓') }}</span>
+        <span>{{ t('索引') }}</span>
+        <span>{{ t('最新快照') }}</span>
+        <span>{{ t('下一步') }}</span>
+      </div>
 
-          <ul v-if="scope.repositories.length" class="member-list">
-            <li v-for="member in scope.repositories" :key="member.id || member.path" class="member-row">
-              <div class="member-ident">
-                <span class="member-name">{{ member.name || member.display_name }}</span>
-                <span class="state-chip" :class="`state-${member.index_state || 'ready'}`">{{ stateText(member.index_state) }}</span>
-              </div>
-              <code class="member-path" :title="member.path">{{ member.path }}</code>
-              <span v-if="member.snapshot_id" class="state-chip state-snapshot">{{ t('已发布快照') }}</span>
-              <span v-else class="state-chip state-unsnapshotted">{{ t('尚未分析') }}</span>
-              <button class="member-remove" type="button" :aria-label="t('移除此代码仓')" :title="t('移除此代码仓')" @click="askRemoveMember(scope, member)">×</button>
+      <section v-for="scope in scopes" :key="scope.id" class="scope-row">
+        <div class="cell cell-service">
+          <h2><router-link class="repo-link" :to="scopeRoute(scope)" :aria-label="t('打开 {name}', { name: scope.name })">{{ scope.name }}</router-link></h2>
+          <p class="cell-sub">{{ t('{count} 个代码仓', { count: scope.repositories.length }) }}</p>
+        </div>
+
+        <div class="cell cell-repos">
+          <ul v-if="scope.repositories.length" class="repo-chips">
+            <li v-for="member in scope.repositories" :key="member.id || member.path" class="repo-chip">
+              <span class="chip-dot" :class="`dot-${member.index_state || 'ready'}`" aria-hidden="true"></span>
+              <span class="chip-name" :title="member.path">{{ member.name }}</span>
+              <span class="chip-state">{{ stateText(member.index_state) }}</span>
+              <button class="chip-remove" type="button" :aria-label="t('从 {scope} 移除代码仓 {name}', { scope: scope.name, name: member.name })" @click="askRemoveMember(scope, member)">×</button>
             </li>
           </ul>
-          <p v-else class="member-empty">{{ t('此 Scope 还没有代码仓，添加后即可运行分析。') }}</p>
+          <p v-else class="cell-sub">{{ t('此 Scope 还没有代码仓') }}</p>
+        </div>
 
-          <div v-if="addMemberForm[scope.id] !== undefined" class="member-add">
-            <input
-              data-testid="member-repository-path"
-              v-model.trim="addMemberPath[scope.id]"
-              :placeholder="t('代码仓绝对路径')"
-              :aria-label="t('代码仓绝对路径')"
-              @keyup.enter="addMember(scope)"
-            />
-            <button data-testid="confirm-member-repository" class="primary sm" type="button" :disabled="addingMember[scope.id]" @click="addMember(scope)">
-              {{ addingMember[scope.id] ? t('添加中...') : t('确认') }}
-            </button>
-            <button class="secondary sm" type="button" @click="toggleAddMember(scope)">{{ t('取消') }}</button>
+        <div class="cell cell-index">
+          <span class="cell-label">{{ t('索引') }}</span>
+          <span class="metric" :class="indexTone(scope)">{{ indexText(scope) }}</span>
+        </div>
+
+        <div class="cell cell-snapshot">
+          <span class="cell-label">{{ t('最新快照') }}</span>
+          <span class="metric" :class="snapshotTone(scope)">{{ snapshotText(scope) }}</span>
+          <small v-if="snapshotDetail(scope)" class="cell-sub">{{ snapshotDetail(scope) }}</small>
+        </div>
+
+        <div class="cell cell-actions">
+          <span class="cell-label">{{ t('下一步') }}</span>
+          <router-link v-if="evidenceRoute(scope)" class="primary sm" :to="evidenceRoute(scope)" :aria-label="t('查看 {name} 的证据', { name: scope.name })">
+            {{ t('查看证据') }}
+          </router-link>
+          <button
+            v-else
+            data-testid="run-analysis"
+            class="primary sm"
+            type="button"
+            :disabled="!scope.repositories.length || runningScope[scope.id]"
+            :aria-label="t('运行 {name} 的分析', { name: scope.name })"
+            @click="runAnalysis(scope)"
+          >
+            {{ runningScope[scope.id] ? t('提交中...') : t('运行分析') }}
+          </button>
+          <button v-if="evidenceRoute(scope)" class="secondary sm" type="button" :aria-label="t('重新分析 {name}', { name: scope.name })" :disabled="runningScope[scope.id]" @click="runAnalysis(scope)">
+            {{ runningScope[scope.id] ? t('提交中...') : t('重新分析') }}
+          </button>
+          <button
+            class="icon-button"
+            type="button"
+            aria-haspopup="menu"
+            :aria-expanded="openMenu === scope.id ? 'true' : 'false'"
+            :aria-controls="`scope-menu-${scope.id}`"
+            :aria-label="t('{name} 的更多操作', { name: scope.name })"
+            @click="toggleMenu(scope)"
+          >⋯</button>
+          <div v-if="openMenu === scope.id" :id="`scope-menu-${scope.id}`" class="row-menu" role="menu">
+            <button type="button" role="menuitem" data-testid="add-member" @click="openAddMember(scope)">{{ t('添加代码仓') }}</button>
+            <button type="button" role="menuitem" class="menu-danger" @click="askRemoveScope(scope)">{{ t('移除 Scope') }}</button>
           </div>
         </div>
 
-        <div class="scope-actions">
-          <button class="primary sm" data-testid="run-analysis" type="button" :disabled="!scope.repositories.length || runningScope[scope.id]" @click="runAnalysis(scope)">
-            {{ runningScope[scope.id] ? t('提交中...') : t('运行分析') }}
+        <form v-if="addMemberForm[scope.id]" class="member-add" @submit.prevent="addMember(scope)">
+          <input
+            data-testid="member-repository-path"
+            v-model.trim="addMemberPath[scope.id]"
+            :placeholder="t('代码仓绝对路径')"
+            :aria-label="t('向 {name} 添加代码仓的绝对路径', { name: scope.name })"
+          />
+          <button data-testid="confirm-member-repository" class="primary sm" type="submit" :disabled="addingMember[scope.id]">
+            {{ addingMember[scope.id] ? t('添加中...') : t('确认') }}
           </button>
-          <button data-testid="add-member" class="secondary sm" type="button" @click="toggleAddMember(scope)">{{ t('添加代码仓') }}</button>
-          <button class="danger-text sm" type="button" @click="askRemoveScope(scope)">{{ t('移除 Scope') }}</button>
-        </div>
-      </li>
-    </ul>
+          <button class="secondary sm" type="button" @click="toggleAddMember(scope)">{{ t('取消') }}</button>
+        </form>
+      </section>
+    </div>
 
     <div v-if="dialog" class="dialog-backdrop" @click.self="closeDialog">
-      <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body" @keydown.esc="closeDialog">
+      <div
+        ref="dialogPanel"
+        class="dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-body"
+        @keydown.tab="trapFocus"
+        @keydown.esc="closeDialog"
+      >
         <h3 id="confirm-title">{{ dialog.title }}</h3>
         <p id="confirm-body">{{ dialog.body }}</p>
         <div class="dialog-actions">
           <button class="secondary" type="button" ref="dialogCancel" @click="closeDialog">{{ t('取消') }}</button>
-          <button class="danger-fill" type="button" @click="confirmDialog">{{ dialog.confirmLabel }}</button>
+          <button class="danger-fill" type="button" ref="dialogConfirm" @click="confirmDialog">{{ dialog.confirmLabel }}</button>
         </div>
       </div>
     </div>
 
-    <div v-if="toast" class="toast" role="status">
+    <div
+      v-if="toast"
+      class="toast"
+      role="status"
+      @mouseenter="pauseToast"
+      @mouseleave="resumeToast"
+      @focusin="pauseToast"
+      @focusout="resumeToast"
+    >
       <span>{{ toast.message }}</span>
       <button v-if="toast.undo" class="toast-undo" type="button" @click="undoRemove">{{ t('撤销') }}</button>
     </div>
-
-    <p class="sr-only" aria-live="polite">{{ announcement }}</p>
   </div>
 </template>
 
 <script>
-import { t } from '../i18n.js'
+import { locale, t } from '../i18n.js'
 
-const README_URL = 'https://github.com/colbymchenry/codeevolution#readme'
+const README_URL = 'https://github.com/wenxueliu/codeevolution#readme'
 
 export default {
   data() {
     return {
-      repos: [],
+      scopes: [],
       loadingScopes: false,
       loadError: null,
       showRegister: false,
@@ -160,45 +217,145 @@ export default {
       addMemberPath: {},
       addingMember: {},
       runningScope: {},
+      openMenu: null,
       dialog: null,
       toast: null,
-      announcement: '',
       copied: false,
       readmeUrl: README_URL,
       lastRemoved: null,
+      refreshTimer: null,
     }
   },
   computed: {
+    locale() {
+      return locale.value
+    },
+    pathError() {
+      if (!this.pathCheck) return ''
+      if (this.pathCheck.state === 'missing') return this.t('路径不存在或不是目录。')
+      if (this.pathCheck.state === 'not_git') return this.t('该路径不是 Git 仓库。')
+      return ''
+    },
     canSubmit() {
-      return Boolean(this.newRepo.name && this.newRepo.path) && this.pathCheck?.state !== 'missing' && this.pathCheck?.state !== 'not_git'
+      const path = (this.newRepo.path || '').trim()
+      return Boolean(this.newRepo.name && path)
+        && this.pathCheck?.path === path
+        && this.pathCheck?.state !== 'missing'
+        && this.pathCheck?.state !== 'not_git'
     },
   },
   async created() {
     await this.loadRepos()
+    window.addEventListener('focus', this.onFocusRefresh)
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
+  },
+  beforeUnmount() {
+    window.removeEventListener('focus', this.onFocusRefresh)
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    clearTimeout(this._toastTimer)
+    clearTimeout(this.refreshTimer)
   },
   methods: {
     t,
+    onVisibilityChange() {
+      if (document.visibilityState === 'visible') this.loadRepos()
+    },
+    onFocusRefresh() {
+      clearTimeout(this.refreshTimer)
+      this.refreshTimer = setTimeout(() => this.loadRepos(), 600)
+    },
     stateText(state) {
       if (state === 'no_index') return this.t('未初始化索引')
       if (state === 'missing') return this.t('路径不存在')
       if (state === 'not_git') return this.t('不是 Git 仓库')
+      if (state === 'unknown') return this.t('状态未知')
       return this.t('索引就绪')
     },
-    countLabel(scope) {
-      const count = scope.repositories.length
-      return count === 1 ? this.t('1 个代码仓') : this.t('{count} 个代码仓', { count })
+    runStateText(state) {
+      if (state === 'running') return this.t('分析中…')
+      if (state === 'failed') return this.t('失败')
+      return ''
     },
-    scopeLink(scope) {
+    indexText(scope) {
+      const total = scope.repositories.length
+      const ready = scope.repositories.filter(member => member.index_state === 'ready').length
+      if (!total) return this.t('无代码仓')
+      if (ready === total) return this.t('{ready}/{total} 就绪', { ready, total })
+      return this.t('{count} 个未就绪', { count: total - ready })
+    },
+    indexTone(scope) {
+      const total = scope.repositories.length
+      const ready = scope.repositories.filter(member => member.index_state === 'ready').length
+      if (!total) return 'metric-muted'
+      return ready === total ? 'metric-ok' : 'metric-warn'
+    },
+    newestSnapshot(scope) {
+      const items = scope.repositories.filter(member => member.snapshot)
+      if (!items.length) return null
+      return items.sort((a, b) => String(b.snapshot.captured_at).localeCompare(String(a.snapshot.captured_at)))[0]
+    },
+    snapshotText(scope) {
+      if (scope.repositories.some(member => member.run_state === 'running')) return this.t('分析中…')
+      if (scope.repositories.some(member => member.run_state === 'failed')) return this.t('分析失败')
+      const newest = this.newestSnapshot(scope)
+      if (!newest) return this.t('尚未分析')
+      return this.formatAge(newest.snapshot.captured_at)
+    },
+    snapshotTone(scope) {
+      if (scope.repositories.some(member => member.run_state === 'running')) return 'metric-info'
+      if (scope.repositories.some(member => member.run_state === 'failed')) return 'metric-danger'
+      if (!this.newestSnapshot(scope)) return 'metric-muted'
+      return 'metric-ok'
+    },
+    snapshotDetail(scope) {
+      const newest = this.newestSnapshot(scope)
+      if (!newest) return ''
+      const flags = []
+      if (newest.snapshot.completeness === 'incomplete') flags.push(this.t('不完整'))
+      if (newest.snapshot.dirty) flags.push(this.t('有未提交改动'))
+      return flags.join(' · ')
+    },
+    formatAge(value) {
+      const then = new Date(value).getTime()
+      if (!Number.isFinite(then)) return this.t('快照已发布')
+      const minutes = Math.round((Date.now() - then) / 60000)
+      try {
+        const rtf = new Intl.RelativeTimeFormat(this.locale === 'en' ? 'en' : 'zh-CN', { numeric: 'auto' })
+        if (Math.abs(minutes) < 60) return rtf.format(-minutes, 'minute')
+        const hours = Math.round(minutes / 60)
+        if (Math.abs(hours) < 24) return rtf.format(-hours, 'hour')
+        return rtf.format(-Math.round(hours / 24), 'day')
+      } catch {
+        return this.t('快照已发布')
+      }
+    },
+    scopeRoute(scope) {
       return { name: 'snapshots', query: { scope: scope.id } }
     },
-    announce(message) {
-      this.announcement = ''
-      this.$nextTick(() => { this.announcement = message })
+    evidenceRoute(scope) {
+      const newest = this.newestSnapshot(scope)
+      if (!newest) return null
+      return { name: 'knowledge', params: { repoName: newest.name }, query: { snapshot_id: newest.snapshot.id } }
     },
     showToast(message, undo = false) {
       this.toast = { message, undo }
+      this._toastRemaining = undo ? 20000 : 5000
+      this._toastStartedAt = Date.now()
       clearTimeout(this._toastTimer)
-      this._toastTimer = setTimeout(() => { this.toast = null }, undo ? 12000 : 4000)
+      this._toastTimer = setTimeout(() => { this.toast = null }, this._toastRemaining)
+    },
+    pauseToast() {
+      if (!this.toast) return
+      this._toastRemaining -= Date.now() - this._toastStartedAt
+      clearTimeout(this._toastTimer)
+    },
+    resumeToast() {
+      if (!this.toast) return
+      this._toastStartedAt = Date.now()
+      this._toastTimer = setTimeout(() => { this.toast = null }, Math.max(this._toastRemaining, 3000))
+    },
+    toggleMenu(scope) {
+      this.openMenu = this.openMenu === scope.id ? null : scope.id
     },
     toggleRegister() {
       this.showRegister = !this.showRegister
@@ -210,43 +367,42 @@ export default {
       this.pathCheck = null
     },
     async copyCommand() {
+      const command = 'npm i -g @colbymchenry/codegraph && codegraph init'
       try {
-        await navigator.clipboard.writeText('codegraph init')
+        await navigator.clipboard.writeText(command)
         this.copied = true
         setTimeout(() => { this.copied = false }, 2000)
-      } catch { this.announce('codegraph init') }
+      } catch { this.showToast(command) }
     },
     async loadRepos() {
       this.loadingScopes = true
-      this.loadError = null
       try {
         const data = await this.$api.get('/api/scopes')
-        const scopes = []
-        for (const scope of data.scopes || []) {
+        const scopes = await Promise.all((data.scopes || []).map(async scope => {
           const members = await this.$api.get(`/api/scopes/${encodeURIComponent(scope.id)}/members`)
-          const repositories = []
-          for (const member of members.members || []) {
-            let snapshotId = null
-            try {
-              const snapshots = await this.$api.get(`/api/repository-members/${encodeURIComponent(member.id)}/snapshots`, { limit: 1 })
-              snapshotId = snapshots.items?.[0]?.id || null
-            } catch { snapshotId = null }
-            repositories.push({
-              id: member.id,
-              name: member.display_name,
-              path: member.registered_path,
-              index_state: member.index_state || 'ready',
-              snapshot_id: snapshotId,
-            })
-          }
-          scopes.push({ id: scope.id, name: scope.name, repositories })
-        }
-        this.repos = scopes
+          const repositories = (members.members || []).map(member => ({
+            id: member.id,
+            name: member.display_name,
+            path: member.registered_path,
+            index_state: member.status_error ? 'unknown' : (member.index_state || 'ready'),
+            snapshot: member.snapshot || null,
+            run_state: this.runStateOf(member.last_attempt),
+          }))
+          return { id: scope.id, name: scope.name, repositories }
+        }))
+        this.scopes = scopes
+        this.loadError = null
       } catch (error) {
         this.loadError = error
       } finally {
         this.loadingScopes = false
       }
+    },
+    runStateOf(attempt) {
+      if (!attempt?.status) return 'idle'
+      if (attempt.status === 'pending' || attempt.status === 'running') return 'running'
+      if (['failed', 'interrupted', 'cancelled'].includes(attempt.status)) return 'failed'
+      return 'done'
     },
     async preflight() {
       const path = (this.newRepo.path || '').trim()
@@ -258,7 +414,7 @@ export default {
       }
     },
     async registerRepo() {
-      if (this.registering) return
+      if (this.registering || !this.canSubmit) return
       this.registering = true
       const created = { scopeId: null }
       try {
@@ -284,28 +440,35 @@ export default {
         this.showRegister = false
         this.pathCheck = null
         await this.loadRepos()
-        this.announce(this.t('已注册 {name}', { name }))
         this.showToast(this.t('已注册 {name}', { name }))
       } catch (error) {
         if (created.scopeId) {
-          // Do not leave an unanalyzable scope behind (F28).
           try { await this.$api.delete(`/api/scopes/${encodeURIComponent(created.scopeId)}`) } catch { /* best effort */ }
         }
-        this.loadError = null
-        this.showToast(this.t('注册失败：{message}', { message: error.message }))
-        this.announce(this.t('注册失败：{message}', { message: error.message }))
+        this.showToast(this.friendlyError(error, this.t('注册失败')))
       } finally {
         this.registering = false
       }
+    },
+    friendlyError(error, fallback) {
+      const status = error?.status
+      if (status === 409) return this.t('该名称或路径已存在，请换一个。')
+      if (status === 404) return this.t('目标不存在，请检查路径。')
+      if (status === 422) return this.t('路径不是可用的 Git 仓库。')
+      return `${fallback}：${error?.message || ''}`
+    },
+    openAddMember(scope) {
+      this.openMenu = null
+      this.addMemberForm[scope.id] = true
+      this.addMemberPath[scope.id] = ''
+      this.$nextTick(() => this.$el.querySelector('[data-testid="member-repository-path"]')?.focus())
     },
     toggleAddMember(scope) {
       if (this.addMemberForm[scope.id] !== undefined) {
         delete this.addMemberForm[scope.id]
         delete this.addMemberPath[scope.id]
       } else {
-        this.addMemberForm[scope.id] = true
-        this.addMemberPath[scope.id] = ''
-        this.$nextTick(() => this.$el.querySelector('[data-testid="member-repository-path"]')?.focus())
+        this.openAddMember(scope)
       }
     },
     async addMember(scope) {
@@ -324,16 +487,16 @@ export default {
         delete this.addMemberForm[scope.id]
         delete this.addMemberPath[scope.id]
         await this.loadRepos()
-        this.announce(this.t('已添加代码仓'))
         this.showToast(this.t('已添加代码仓'))
       } catch (error) {
-        this.showToast(this.t('添加代码仓失败：{message}', { message: error.message }))
+        this.showToast(this.friendlyError(error, this.t('添加代码仓失败')))
       } finally {
         delete this.addingMember[scope.id]
       }
     },
     async runAnalysis(scope) {
       this.runningScope[scope.id] = true
+      this.openMenu = null
       try {
         const memberIds = scope.repositories.map(member => member.id).filter(Boolean)
         const response = await this.$api.request('/api/analysis-runs', {
@@ -342,17 +505,18 @@ export default {
         })
         const run = response.run || response
         if (run?.id) window.sessionStorage?.setItem('codeevolution:last-analysis-run-id', run.id)
-        this.announce(this.t('已提交 {count} 个成员的分析', { count: memberIds.length }))
-        this.$router.push({ name: 'snapshots', query: { scope: scope.id } })
+        await this.loadRepos()
+        this.showToast(this.t('已提交 {count} 个成员的分析', { count: memberIds.length }))
       } catch (error) {
-        this.showToast(this.t('运行分析失败：{message}', { message: error.message }))
+        this.showToast(this.friendlyError(error, this.t('运行分析失败')))
       } finally {
         this.runningScope[scope.id] = false
       }
     },
     askRemoveScope(scope) {
       const count = scope.repositories.length
-      this.dialog = {
+      this.openMenu = null
+      this.openDialog({
         kind: 'scope',
         scope,
         title: this.t('移除 Scope「{name}」？', { name: scope.name }),
@@ -360,39 +524,63 @@ export default {
           ? this.t('将移除 {count} 个代码仓注册；不会删除代码、索引或已发布的快照。', { count })
           : this.t('这是一个空的 Scope；不会删除代码或已发布的快照。'),
         confirmLabel: this.t('移除'),
-      }
-      this.$nextTick(() => this.$refs.dialogCancel?.focus())
+      })
     },
     askRemoveMember(scope, member) {
-      this.dialog = {
+      this.openDialog({
         kind: 'member',
         scope,
         member,
         title: this.t('从「{name}」移除此代码仓？', { name: scope.name }),
         body: member.path,
         confirmLabel: this.t('移除'),
-      }
+      })
+    },
+    openDialog(dialog) {
+      this.dialogTrigger = document.activeElement
+      this.dialog = dialog
       this.$nextTick(() => this.$refs.dialogCancel?.focus())
     },
     closeDialog() {
       this.dialog = null
+      this.$nextTick(() => this.dialogTrigger?.focus?.())
+    },
+    trapFocus(event) {
+      const buttons = this.$refs.dialogPanel?.querySelectorAll('button') || []
+      if (buttons.length < 2) return
+      const first = buttons[0]
+      const last = buttons[buttons.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus()
+      }
     },
     async confirmDialog() {
       const dialog = this.dialog
       if (!dialog) return
       this.dialog = null
       if (dialog.kind === 'scope') await this.removeScope(dialog.scope)
-      else await this.removeMember(dialog.member)
+      else await this.removeMember(dialog.scope, dialog.member)
     },
     async removeScope(scope) {
       try {
         await this.$api.delete(`/api/scopes/${encodeURIComponent(scope.id)}`)
-        this.lastRemoved = { name: scope.name, repositories: scope.repositories.map(member => ({ path: member.path })) }
-        this.repos = this.repos.filter(item => item.id !== scope.id)
-        this.announce(this.t('已移除 {name}', { name: scope.name }))
+        this.lastRemoved = { kind: 'scope', name: scope.name, repositories: scope.repositories.map(member => ({ path: member.path })) }
+        this.scopes = this.scopes.filter(item => item.id !== scope.id)
         this.showToast(this.t('已移除 {name}', { name: scope.name }), true)
       } catch (error) {
-        this.showToast(this.t('移除失败：{message}', { message: error.message }))
+        this.showToast(this.friendlyError(error, this.t('移除失败')))
+      }
+    },
+    async removeMember(scope, member) {
+      try {
+        await this.$api.delete(`/api/repository-members/${encodeURIComponent(member.id)}`)
+        this.lastRemoved = { kind: 'member', scopeId: scope.id, name: member.name, path: member.path }
+        await this.loadRepos()
+        this.showToast(this.t('已移除代码仓 {name}', { name: member.name }), true)
+      } catch (error) {
+        this.showToast(this.friendlyError(error, this.t('移除失败')))
       }
     },
     async undoRemove() {
@@ -400,35 +588,35 @@ export default {
       if (!removed) return
       this.toast = null
       try {
-        const response = await this.$api.request('/api/scopes', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: removed.name }),
-        })
-        const scope = response.scope || response
-        for (const member of removed.repositories) {
-          await this.$api.request(`/api/scopes/${encodeURIComponent(scope.id)}/members`, {
+        if (removed.kind === 'member') {
+          await this.$api.request(`/api/scopes/${encodeURIComponent(removed.scopeId)}/members`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              display_name: member.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || removed.name,
-              registered_path: member.path,
+              display_name: removed.name,
+              registered_path: removed.path,
             }),
           })
+        } else {
+          const response = await this.$api.request('/api/scopes', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: removed.name }),
+          })
+          const scope = response.scope || response
+          for (const member of removed.repositories) {
+            await this.$api.request(`/api/scopes/${encodeURIComponent(scope.id)}/members`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                display_name: member.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || removed.name,
+                registered_path: member.path,
+              }),
+            })
+          }
         }
         this.lastRemoved = null
         await this.loadRepos()
-        this.announce(this.t('已恢复 {name}', { name: removed.name }))
+        this.showToast(this.t('已恢复 {name}', { name: removed.name }))
       } catch (error) {
-        this.showToast(this.t('撤销失败：{message}', { message: error.message }))
-      }
-    },
-    async removeMember(member) {
-      try {
-        await this.$api.delete(`/api/repository-members/${encodeURIComponent(member.id)}`)
-        await this.loadRepos()
-        this.announce(this.t('已移除代码仓'))
-        this.showToast(this.t('已移除代码仓'))
-      } catch (error) {
-        this.showToast(this.t('移除失败：{message}', { message: error.message }))
+        this.showToast(this.friendlyError(error, this.t('撤销失败')))
       }
     },
   },
@@ -445,30 +633,29 @@ export default {
   --red-text: #c81e3c;
   --focus: #1d4ed8;
   max-width: 1120px;
+  margin: 0 auto;
 }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .page-heading h1 { font-size: 24px; margin: 0 0 4px; color: var(--ink); }
 .page-heading p { margin: 0; color: var(--muted); font-size: 13px; }
-.primary, .secondary, .danger-text, .danger-fill, .sm {
-  font: inherit; border-radius: 6px; cursor: pointer; white-space: nowrap;
-}
-.primary { border: 0; padding: 9px 14px; background: var(--red-fill); color: #fff; }
-.primary:hover:not(:disabled) { background: #b81f3b; }
-.primary:disabled, .secondary:disabled { opacity: 0.55; cursor: not-allowed; }
+.header-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.text-link { color: var(--red-text); font-size: 13px; text-underline-offset: 3px; }
+.primary, .secondary, .danger-text, .danger-fill, .sm { font: inherit; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.primary { border: 0; padding: 9px 14px; background: var(--red-fill); color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
+.primary:hover { background: #b81f3b; }
+.primary:disabled, .secondary:disabled { background: #eceef2; color: #525a67; border-color: #dadde4; cursor: not-allowed; opacity: 1; }
 .secondary { border: 1px solid #cfd3da; padding: 9px 14px; background: #fff; color: #333a46; }
 .secondary:hover:not(:disabled) { background: #f5f6f8; }
 .danger-text { border: 1px solid transparent; padding: 9px 10px; background: transparent; color: var(--red-text); }
-.danger-text:hover { background: #fdecef; border-color: #f2c6ce; }
 .danger-fill { border: 0; padding: 9px 14px; background: #b3122f; color: #fff; }
 .danger-fill:hover { background: #960f27; }
-.sm { padding: 6px 10px; font-size: 12px; }
+.sm { padding: 6px 11px; font-size: 12px; }
 
 .register-form { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
 .form-fields { display: grid; grid-template-columns: 220px minmax(260px, 1fr); gap: 12px 16px; align-items: end; }
 .field { display: grid; gap: 6px; }
 .field-label { color: var(--muted); font-size: 12px; }
 .field input { border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; font: inherit; }
-.field input:focus { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
 .form-actions { display: flex; gap: 8px; grid-column: 1 / -1; justify-content: flex-end; }
 .form-note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
 .field-error { margin: 8px 0 0; color: #8d2437; font-size: 12px; }
@@ -487,34 +674,48 @@ export default {
 .cmd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cmd-row code { background: #f4f5f7; border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; font-size: 12px; color: #232a36; }
 .empty-actions { display: flex; align-items: center; gap: 14px; margin-top: 20px; flex-wrap: wrap; }
-.text-link { color: var(--red-text); font-size: 13px; text-underline-offset: 3px; }
 
-.scope-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.scope-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
-.scope-main { min-width: 0; flex: 1; }
-.scope-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.scope-head h2 { margin: 0; font-size: 16px; line-height: 1.35; }
-.repo-link { color: var(--red-text); text-decoration: none; }
+.scope-table { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: visible; }
+.table-head, .scope-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.1fr) minmax(240px, 1.6fr) 120px minmax(170px, 1fr) minmax(220px, auto);
+  gap: 16px;
+  align-items: center;
+  padding: 14px 18px;
+}
+.table-head { color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; border-bottom: 1px solid var(--line); }
+.scope-row { border-bottom: 1px solid var(--line); position: relative; }
+.scope-row:last-child { border-bottom: 0; }
+.cell { min-width: 0; }
+.cell-label { display: none; }
+.cell-service h2 { margin: 0; font-size: 15px; line-height: 1.35; }
+.repo-link { color: var(--ink); text-decoration: none; display: inline-block; padding: 3px 0; }
 .repo-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.scope-count { color: var(--muted); font-size: 12px; }
-.member-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-.member-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.member-ident { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.member-name { font-size: 13px; color: var(--ink); font-weight: 500; white-space: nowrap; }
-.member-path { font-size: 12px; color: var(--muted); background: #f4f5f7; border-radius: 4px; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
-.state-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
-.state-ready { background: #eaf8f0; color: #1b6240; }
-.state-no_index { background: #fff4e0; color: #7a4a00; }
-.state-missing, .state-not_git { background: #fdecef; color: #8d2437; }
-.state-snapshot { background: #eef2ff; color: #2b3f8f; }
-.state-unsnapshotted { background: #f2f3f6; color: #4b5361; }
-.member-remove { border: 1px solid transparent; background: none; color: var(--red-text); font-size: 16px; line-height: 1; width: 26px; height: 26px; border-radius: 6px; cursor: pointer; margin-left: auto; }
-.member-remove:hover { background: #fdecef; border-color: #f2c6ce; }
-.member-empty { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
-.member-add { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.member-add input { flex: 1 1 240px; min-width: 0; border: 1px solid #cfd3da; border-radius: 6px; padding: 6px 9px; font: inherit; font-size: 13px; }
-.member-add input:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
-.scope-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.cell-sub { display: block; margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.repo-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.repo-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: #fbfbfd; max-width: 100%; }
+.chip-dot { width: 7px; height: 7px; border-radius: 50%; background: #2f9e6a; flex: 0 0 auto; }
+.dot-no_index { background: #c98a00; }
+.dot-missing, .dot-not_git, .dot-unknown { background: #c8324d; }
+.chip-name { font-size: 12px; color: var(--ink); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.chip-remove { border: 0; background: none; color: var(--red-text); font-size: 14px; line-height: 1; width: 20px; height: 20px; border-radius: 4px; cursor: pointer; }
+.chip-remove:hover { background: #fdecef; }
+.metric { font-size: 12px; font-weight: 500; }
+.metric-ok { color: #1b6240; }
+.metric-warn { color: #7a4a00; }
+.metric-danger { color: #a11132; }
+.metric-info { color: #2b3f8f; }
+.metric-muted { color: var(--muted); }
+.cell-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; position: relative; }
+.icon-button { border: 1px solid var(--line); background: #fff; color: #333a46; border-radius: 6px; width: 32px; height: 32px; font-size: 16px; line-height: 1; cursor: pointer; }
+.icon-button:hover { background: #f5f6f8; }
+.row-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 168px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 24px rgba(16, 20, 30, 0.14); padding: 4px; display: grid; }
+.row-menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 13px; color: #333a46; cursor: pointer; }
+.row-menu button:hover { background: #f4f5f7; }
+.row-menu .menu-danger { color: var(--red-text); }
+.member-add { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.member-add input { flex: 1 1 280px; min-width: 0; border: 1px solid #cfd3da; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 13px; }
 
 .dialog-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(16, 20, 30, 0.45); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .dialog { background: #fff; border-radius: 10px; padding: 20px; max-width: 460px; width: 100%; box-shadow: 0 12px 32px rgba(16, 20, 30, 0.24); }
@@ -527,21 +728,25 @@ export default {
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 900px) {
-  .scope-row { flex-direction: column; align-items: stretch; gap: 14px; }
-  .scope-actions { flex-wrap: wrap; }
-  .scope-actions button { min-height: 44px; }
+  .table-head { display: none; }
+  .scope-row { grid-template-columns: 1fr; gap: 10px; padding: 16px; }
+  .cell-label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+  .cell-actions { justify-content: flex-start; flex-wrap: wrap; }
+  .cell-actions .cell-label { flex-basis: 100%; }
+  .cell-actions button, .cell-actions .primary { min-height: 44px; }
+  .icon-button { width: 44px; height: 44px; }
+  .chip-remove { width: 44px; height: 44px; font-size: 18px; }
   .form-fields { grid-template-columns: 1fr; }
-  .member-remove { width: 44px; height: 44px; font-size: 18px; }
+  .cell-index::before { content: attr(data-label); }
 }
 @media (max-width: 720px) {
   .page-header { flex-direction: column; align-items: stretch; gap: 12px; }
-  .page-header .primary { width: 100%; min-height: 44px; }
-  .member-row { flex-wrap: wrap; }
-  .member-ident { order: 1; flex: 1 1 auto; }
-  .member-remove { order: 2; margin-left: 0; }
-  .member-path { order: 3; flex-basis: 100%; width: 100%; }
+  .header-actions { justify-content: space-between; }
+  .header-actions .primary { min-height: 44px; }
+  .chip-name { max-width: none; }
+  .repo-chip { width: 100%; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .primary, .secondary, .repo-link { transition: background-color 0.15s ease, color 0.15s ease; }
+  .primary, .secondary, .repo-link, .icon-button { transition: background-color 0.15s ease, color 0.15s ease; }
 }
 </style>

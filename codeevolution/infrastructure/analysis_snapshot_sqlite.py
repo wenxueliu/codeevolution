@@ -922,6 +922,24 @@ class AnalysisSnapshotSQLiteStore:
             ).fetchall()
         return [self._attempt(row) for row in rows]
 
+    def latest_attempt_for_member(self, member_id: str) -> dict | None:
+        """Return the newest attempt of one member, for the intake dashboard."""
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT status,stage,completed_at,error_message,snapshot_id FROM repository_attempts"
+                " WHERE member_id=? ORDER BY attempt_no DESC LIMIT 1",
+                (member_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "status": row["status"],
+            "stage": row["stage"],
+            "completed_at": row["completed_at"],
+            "error_message": row["error_message"],
+            "snapshot_id": row["snapshot_id"],
+        }
+
     def active_attempt_ids(self) -> set[str]:
         """Return attempt IDs whose workers may still own staging trees."""
         with self.connection() as connection:
