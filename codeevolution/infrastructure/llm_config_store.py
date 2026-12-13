@@ -33,6 +33,7 @@ ACP_FIELDS = (
     "acp_cwd",
     "acp_permission_policy",
     "acp_timeout_seconds",
+    "acp_idle_timeout_seconds",
 )
 
 
@@ -81,6 +82,7 @@ class LLMConfigStore:
             result.setdefault("acp_cwd", "")
             result.setdefault("acp_permission_policy", "deny")
             result.setdefault("acp_timeout_seconds", 300)
+            result.setdefault("acp_idle_timeout_seconds", 300)
             if result["acp_provider"] == "custom" and not result["acp_command"]:
                 return None
             if result["acp_provider"] not in ACP_PROVIDERS + ("custom",):
@@ -165,6 +167,7 @@ class LLMConfigStore:
         if policy not in ACP_PERMISSION_POLICIES:
             policy = "deny"
         timeout = _optional_int(config.get("acp_timeout_seconds")) or 300
+        idle_timeout = _optional_int(config.get("acp_idle_timeout_seconds")) or 300
         return {
             "provider": "acp",
             "model": model or f"acp:{acp_provider}",
@@ -175,6 +178,7 @@ class LLMConfigStore:
             "acp_cwd": str(config.get("acp_cwd") or "").strip(),
             "acp_permission_policy": policy,
             "acp_timeout_seconds": max(10, min(timeout, 3600)),
+            "acp_idle_timeout_seconds": max(5, min(idle_timeout, 3600)),
         }
 
     def delete(self) -> bool:

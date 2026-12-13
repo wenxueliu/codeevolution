@@ -169,6 +169,7 @@ class LLMConfigRequest(BaseModel):
         default=None, pattern="^(deny|allow_once|deny_edit)$"
     )
     acp_timeout_seconds: int | None = Field(default=None, ge=10, le=3600)
+    acp_idle_timeout_seconds: int | None = Field(default=None, ge=5, le=3600)
 
 
 class KnowledgeExtractionRequest(BaseModel):
@@ -2213,6 +2214,9 @@ def get_llm_settings():
                     "acp_permission_policy", "deny"
                 ),
                 "acp_timeout_seconds": effective.get("acp_timeout_seconds", 300),
+                "acp_idle_timeout_seconds": effective.get(
+                    "acp_idle_timeout_seconds", 300
+                ),
             }
         )
     return response
@@ -2249,6 +2253,7 @@ def save_llm_settings(request: LLMConfigRequest):
             "acp_cwd",
             "acp_permission_policy",
             "acp_timeout_seconds",
+            "acp_idle_timeout_seconds",
         ):
             if field in provided or field in current:
                 payload[field] = keep_or_take(field, current.get(field))
@@ -4071,6 +4076,9 @@ async def _lifespan(application):
     if _term_store is not None:
         _term_store.close()
         _term_store = None
+    from .semantic.client import close_shared_llm_clients
+
+    close_shared_llm_clients()
 
 
 def create_app(dependencies: dict | None = None) -> FastAPI:

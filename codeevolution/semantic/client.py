@@ -2,6 +2,7 @@
 
 import json
 import logging
+import threading
 import time
 from typing import Protocol
 
@@ -21,6 +22,22 @@ class LLMClient(Protocol):
     ) -> str | None: ...
 
 
+_ACP_CLIENT_KEYS = (
+    "acp_provider",
+    "acp_command",
+    "acp_cwd",
+    "acp_permission_policy",
+    "acp_timeout_seconds",
+    "acp_idle_timeout_seconds",
+)
+_ACP_CLIENTS: dict[tuple, "LLMClient"] = {}
+_ACP_CLIENTS_LOCK = threading.Lock()
+
+
+def _acp_client_key(config: dict) -> tuple:
+    return tuple(str(config.get(field) or "") for field in _ACP_CLIENT_KEYS)
+
+
 def build_llm_client(config: dict) -> LLMClient:
     """Select the transport declared by the configuration.
 
@@ -28,13 +45,40 @@ def build_llm_client(config: dict) -> LLMClient:
     ``semantic/acp_llm_client.py``); anything else keeps the OpenAI-compatible
     HTTP adapter.  Every call site must go through this factory so the switch
     applies to ADR, explanations and knowledge extraction alike.
+
+    ACP clients are shared per configuration: spawning an adapter process for
+    every explanation is the dominant cost, so the process is reused across
+    calls (each completion still opens a fresh ACP session).  The pooled client
+    closes itself after ``acp_idle_timeout_seconds``; call
+    :func:`close_shared_llm_clients` on shutdown or after a configuration
+    change.
     """
     provider = str(config.get("provider") or "openai").strip().lower()
     if provider == "acp":
         from .acp_llm_client import ACPLLMClient
 
-        return ACPLLMClient(config)
+        key = _acp_client_key(config)
+        with _ACP_CLIENTS_LOCK:
+            client = _ACP_CLIENTS.get(key)
+            if client is None or getattr(client, "closed", False):
+                client = ACPLLMClient(config)
+                _ACP_CLIENTS[key] = client
+            return client
     return OpenAILLMClient(config)
+
+
+def close_shared_llm_clients() -> None:
+    """Close every pooled ACP adapter process (shutdown/config change)."""
+    with _ACP_CLIENTS_LOCK:
+        clients = list(_ACP_CLIENTS.values())
+        _ACP_CLIENTS.clear()
+    for client in clients:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # shutdown must not fail on one adapter
+                logger.debug("failed to close pooled LLM client", exc_info=True)
 
 
 def _int_or_none(value) -> int | None:

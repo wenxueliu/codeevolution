@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import shlex
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ DEFAULT_ACP_COMMANDS: dict[str, list[str]] = {
 ACP_PERMISSION_POLICIES = ("deny", "allow_once", "deny_edit")
 DEFAULT_PERMISSION_POLICY = "deny"
 DEFAULT_TIMEOUT_SECONDS = 300
+DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
 
 class ACPConfigError(RuntimeError):
@@ -106,11 +108,117 @@ def _permission_policy(config: dict[str, Any]) -> str:
     return policy if policy in ACP_PERMISSION_POLICIES else DEFAULT_PERMISSION_POLICY
 
 
+def _idle_timeout(config: dict[str, Any]) -> float:
+    """Seconds an idle adapter process is kept before it is closed."""
+    try:
+        value = float(
+            config.get("acp_idle_timeout_seconds") or DEFAULT_IDLE_TIMEOUT_SECONDS
+        )
+    except (TypeError, ValueError):
+        value = DEFAULT_IDLE_TIMEOUT_SECONDS
+    return max(5.0, min(value, 3600.0))
+
+
 class ACPLLMClient:
-    """``LLMClient`` implementation backed by one ACP turn per completion."""
+    """``LLMClient`` implementation backed by a reusable ACP adapter.
+
+    One adapter process (and its ``initialize`` handshake) is kept alive across
+    completions, because spawning ``claude-agent-acp`` / ``npx`` per explanation
+    is the dominant cost.  Every completion opens a fresh ``session/new`` so
+    answers never inherit the previous prompt's context, and the process is
+    closed after ``acp_idle_timeout_seconds`` of inactivity.
+
+    Concurrent completions serialize on one adapter: ACP drives a single prompt
+    at a time per process.  Callers share one instance through
+    ``build_llm_client`` so a batch of explanations reuses the same process.
+    """
 
     def __init__(self, config: dict[str, Any]):
         self.config = config
+        self._lock = threading.RLock()
+        self._client: ACPClient | None = None
+        self._idle_timer: threading.Timer | None = None
+        self._last_used = 0.0
+        self._closed = False
+        self._sessions = 0
+
+    @property
+    def connected(self) -> bool:
+        return self._client is not None
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def _cancel_idle_timer(self) -> None:
+        timer = self._idle_timer
+        self._idle_timer = None
+        if timer is not None:
+            timer.cancel()
+
+    def _ensure_connection(self) -> ACPClient:
+        if self._closed:
+            raise ACPError("ACP client has been closed")
+        if self._client is not None:
+            return self._client
+        command = resolve_acp_command(self.config)
+        workspace = acp_workspace(self.config)
+        client = ACPClient(
+            command,
+            cwd=str(workspace),
+            permission_policy=_permission_policy(self.config),
+        )
+        try:
+            client.start()
+            client.initialize(timeout=min(120.0, _timeout(self.config)))
+        except Exception:
+            client.close()
+            raise
+        self._client = client
+        return client
+
+    def _drop_connection(self) -> None:
+        client = self._client
+        self._client = None
+        if client is not None:
+            client.close()
+
+    def _schedule_idle_close(self) -> None:
+        self._cancel_idle_timer()
+        timer = threading.Timer(_idle_timeout(self.config), self._close_if_idle)
+        timer.daemon = True
+        self._idle_timer = timer
+        timer.start()
+
+    def _close_if_idle(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            if self._last_used and (
+                time.monotonic() - self._last_used < _idle_timeout(self.config)
+            ):
+                # A prompt started after the timer was armed; re-arm instead of
+                # tearing down a live adapter.
+                self._schedule_idle_close()
+                return
+            client = self._client
+            self._client = None
+            self._idle_timer = None
+        if client is not None:
+            client.close()
+            logger.info(
+                "ACP model client closed after %.0fs idle",
+                _idle_timeout(self.config),
+            )
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._cancel_idle_timer()
+            client = self._client
+            self._client = None
+        if client is not None:
+            client.close()
 
     def complete(
         self,
@@ -123,40 +231,44 @@ class ACPLLMClient:
         # equivalent and the prompt already carries the output contract.
         model = str(self.config.get("model") or "")
         started = time.monotonic()
-        logger.info(
-            "ACP model request started provider=%s prompt_chars=%s",
-            acp_provider_name(self.config),
-            len(prompt),
-        )
-        try:
-            command = resolve_acp_command(self.config)
-            workspace = acp_workspace(self.config)
-            client = ACPClient(
-                command,
-                cwd=str(workspace),
-                permission_policy=_permission_policy(self.config),
+        with self._lock:
+            self._cancel_idle_timer()
+            logger.info(
+                "ACP model request started provider=%s prompt_chars=%s",
+                acp_provider_name(self.config),
+                len(prompt),
             )
             try:
-                client.start()
-                client.initialize(timeout=min(120.0, _timeout(self.config)))
+                client = self._ensure_connection()
+                # A fresh session per prompt keeps explanations independent;
+                # only the process and its initialize handshake are reused.
                 client.new_session(timeout=min(60.0, _timeout(self.config)))
+                self._sessions += 1
                 result = client.prompt(prompt, timeout=_timeout(self.config))
-            finally:
-                client.close()
-        except (ACPError, ACPConfigError, OSError) as error:
-            logger.warning(
-                "ACP model request failed provider=%s duration_seconds=%.2f",
-                acp_provider_name(self.config),
-                time.monotonic() - started,
-                exc_info=True,
-            )
-            return json.dumps({"error": str(error)}, ensure_ascii=False)
-        except Exception as error:  # never let transport errors escape as None
-            logger.exception(
-                "ACP model request crashed provider=%s",
-                acp_provider_name(self.config),
-            )
-            return json.dumps({"error": str(error)}, ensure_ascii=False)
+            except (ACPError, ACPConfigError, OSError) as error:
+                # A dead pipe or a bad turn invalidates the process; the next
+                # call reconnects instead of reusing a broken adapter.
+                self._drop_connection()
+                self._last_used = time.monotonic()
+                self._schedule_idle_close()
+                logger.warning(
+                    "ACP model request failed provider=%s duration_seconds=%.2f",
+                    acp_provider_name(self.config),
+                    time.monotonic() - started,
+                    exc_info=True,
+                )
+                return json.dumps({"error": str(error)}, ensure_ascii=False)
+            except Exception as error:  # never let transport errors escape as None
+                self._drop_connection()
+                self._last_used = time.monotonic()
+                self._schedule_idle_close()
+                logger.exception(
+                    "ACP model request crashed provider=%s",
+                    acp_provider_name(self.config),
+                )
+                return json.dumps({"error": str(error)}, ensure_ascii=False)
+            self._last_used = time.monotonic()
+            self._schedule_idle_close()
 
         text = agent_text(result.updates).strip()
         if not text:
@@ -171,11 +283,12 @@ class ACPLLMClient:
             )
         logger.info(
             "ACP model request finished model=%s provider=%s response_chars=%s "
-            "stop_reason=%s duration_seconds=%.2f",
+            "stop_reason=%s sessions=%s duration_seconds=%.2f",
             model,
             acp_provider_name(self.config),
             len(text),
             result.stop_reason,
+            self._sessions,
             time.monotonic() - started,
         )
         return text
@@ -187,6 +300,7 @@ __all__ = [
     "ACPConfigError",
     "ACPLLMClient",
     "DEFAULT_ACP_COMMANDS",
+    "DEFAULT_IDLE_TIMEOUT_SECONDS",
     "DEFAULT_PERMISSION_POLICY",
     "DEFAULT_TIMEOUT_SECONDS",
     "acp_provider_name",

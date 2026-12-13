@@ -40,12 +40,20 @@ CodeEvolution 三大子系统：
   也可配置自定义 argv。适配器只返回文本（忽略 thought chunk），不参与仓库读写：
   默认权限 `deny`，工作目录默认 `~/.codeevolution/acp-workspace`。
 
+一个配置只保留一个适配器进程：`build_llm_client()` 按配置指纹复用
+`ACPLLMClient`，每次 `complete()` 在同一进程上新建 `session/new`（避免上一次
+prompt 的上下文污染），并发调用在该适配器上串行；空闲
+`CODEEVOLUTION_ACP_IDLE_TIMEOUT`（默认 300s，页面可配「空闲关闭」）后自动关闭，
+服务关闭时统一 `close_shared_llm_clients()`。因此批量代码解释不会为每个接口
+重启 `npx`/`claude`，只有进程崩溃或配置变化才会重新拉起。
+
 环境变量：`CODEEVOLUTION_LLM_PROVIDER=acp`、`CODEEVOLUTION_ACP_PROVIDER`、
 `CODEEVOLUTION_ACP_COMMAND`、`CODEEVOLUTION_ACP_CWD`、
 `CODEEVOLUTION_ACP_PERMISSION_POLICY`（`deny` / `deny_edit` / `allow_once`，默认 `deny`）、
-`CODEEVOLUTION_ACP_TIMEOUT`（默认 300s）。页面「LLM 设置」的接入方式、Agent、适配器命令、
-会话目录、权限策略、超时与连接测试走同一套配置；ACP 每次调用启动一个适配器进程，
-延迟和成本高于 HTTP，批量解释建议仍使用 OpenAI 兼容端点。
+`CODEEVOLUTION_ACP_TIMEOUT`（默认 300s）、`CODEEVOLUTION_ACP_IDLE_TIMEOUT`（默认 300s）。
+页面「LLM 设置」的接入方式、Agent、适配器命令、会话目录、权限策略、超时、空闲关闭
+与连接测试走同一套配置；ACP 的进程复用降低了延迟，但单次 prompt 仍由 Agent 推理
+（通常慢于 HTTP 模型），批量解释可按需选择传输方式。
 
 ## 常用命令
 
@@ -69,7 +77,7 @@ codeevolution adr backtest --drafts <id1>,<id2> [--detach]
 codeevolution adr backtest-runs list|show|logs|cancel <run-id>
 codeevolution adr agent context|read|search|git|graph --run-id <id>
 codeevolution adr agent write --run-id <id> --file result.json
-codeevolution adr agent config --runner dsh|claude|codex|custom
+codeevolution adr agent config --runner acp|dsh|claude|codex|custom [--acp-provider claude|codex|opencode]
 codeevolution adr review <draft-id> --approve --rating 4 --comment "同意" --reviewer alice
 codeevolution adr edit <draft-id> --file refined.md --editor alice --note "精简措辞"
 codeevolution adr list --snapshot-id <id>

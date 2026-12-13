@@ -25,7 +25,10 @@ from codeevolution.semantic.acp_llm_client import (
     ACPLLMClient,
     resolve_acp_command,
 )
-from codeevolution.semantic.client import build_llm_client
+from codeevolution.semantic.client import (
+    build_llm_client,
+    close_shared_llm_clients,
+)
 from codeevolution.semantic.config import get_llm_config
 
 
@@ -89,8 +92,11 @@ def no_environment_llm(monkeypatch):
         "CODEEVOLUTION_ACP_CWD",
         "CODEEVOLUTION_ACP_PERMISSION_POLICY",
         "CODEEVOLUTION_ACP_TIMEOUT",
+        "CODEEVOLUTION_ACP_IDLE_TIMEOUT",
     ):
         monkeypatch.delenv(name, raising=False)
+    yield
+    close_shared_llm_clients()
 
 
 def _fake_agent(tmp_path, source: str = FAKE_ACP_AGENT):
@@ -115,8 +121,11 @@ def _acp_config(tmp_path, command: str) -> dict:
 
 def test_acp_completion_returns_only_agent_message_text(tmp_path):
     config = _acp_config(tmp_path, _fake_agent(tmp_path))
-    text = ACPLLMClient(config).complete("classify this")
-    assert text == '{"ok": true}'
+    client = ACPLLMClient(config)
+    try:
+        assert client.complete("classify this") == '{"ok": true}'
+    finally:
+        client.close()
 
 
 def test_acp_failure_is_reported_as_json_error(tmp_path):
@@ -217,3 +226,77 @@ def test_connection_probe_uses_the_acp_adapter(tmp_path, monkeypatch):
     result = probe_llm_settings()
     assert result["ok"] is True
     assert result["provider"] == "acp"
+
+
+MARKER_AGENT = r'''
+import json, os, sys
+
+marker = os.environ.get("ACP_TEST_MARKER", "")
+
+
+def note(line):
+    if marker:
+        with open(marker, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        note("initialize")
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {
+            "protocolVersion": 1, "agentCapabilities": {},
+            "agentInfo": {"name": "marker-acp", "version": "1"}}})
+    elif method == "session/new":
+        note("session")
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s-1"}})
+    elif method == "session/prompt":
+        note("prompt")
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "s-1",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": "ok"}}}})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+'''
+
+
+def test_adapter_process_is_reused_with_a_fresh_session_per_call(tmp_path, monkeypatch):
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setenv("ACP_TEST_MARKER", str(marker))
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, MARKER_AGENT))
+    client = ACPLLMClient(config)
+    try:
+        assert client.complete("first") == "ok"
+        first_pid = client._client.process.pid
+        assert client.complete("second") == "ok"
+        second_pid = client._client.process.pid
+    finally:
+        client.close()
+
+    lines = marker.read_text(encoding="utf-8").splitlines()
+    assert first_pid == second_pid
+    assert lines.count("initialize") == 1
+    assert lines.count("session") == 2
+    assert lines.count("prompt") == 2
+
+
+def test_factory_shares_one_adapter_per_configuration(tmp_path, monkeypatch):
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setenv("ACP_TEST_MARKER", str(marker))
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, MARKER_AGENT))
+
+    first = build_llm_client(config)
+    second = build_llm_client(dict(config))
+    assert first is second
+    assert first.complete("one") == "ok"
+    assert second.complete("two") == "ok"
+
+    lines = marker.read_text(encoding="utf-8").splitlines()
+    assert lines.count("initialize") == 1
+    assert lines.count("session") == 2

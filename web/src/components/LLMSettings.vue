@@ -63,6 +63,11 @@
               {{ t('超时（秒）') }}
               <input v-model.number="form.acp_timeout_seconds" type="number" min="10" max="3600" data-testid="llm-acp-timeout" />
             </label>
+            <label>
+              {{ t('空闲关闭（秒）') }}
+              <span>{{ t('复用同一适配器进程，空闲超时后自动关闭') }}</span>
+              <input v-model.number="form.acp_idle_timeout_seconds" type="number" min="5" max="3600" data-testid="llm-acp-idle-timeout" />
+            </label>
           </div>
           <label>
             {{ t('模型名称') }}
@@ -138,6 +143,7 @@ export default {
       acp_cwd: '',
       acp_permission_policy: 'deny',
       acp_timeout_seconds: 300,
+      acp_idle_timeout_seconds: 300,
     },
   }),
   computed: {
@@ -171,6 +177,7 @@ export default {
           acp_cwd: this.settings.acp_cwd || '',
           acp_permission_policy: this.settings.acp_permission_policy || 'deny',
           acp_timeout_seconds: toNum(this.settings.acp_timeout_seconds) || 300,
+          acp_idle_timeout_seconds: toNum(this.settings.acp_idle_timeout_seconds) || 300,
         }
       } catch (error) { this.error = error.message || t('读取配置失败') }
       finally { this.loading = false }
@@ -183,6 +190,7 @@ export default {
           context_window: this.form.context_window || null,
           max_output_tokens: this.form.max_output_tokens || null,
           acp_timeout_seconds: this.form.acp_timeout_seconds || 300,
+          acp_idle_timeout_seconds: this.form.acp_idle_timeout_seconds || 300,
         }
         await this.$api.request('/api/llm-config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
         this.success = t('配置已安全保存')

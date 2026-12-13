@@ -54,6 +54,9 @@ def get_environment_acp_config() -> dict | None:
             environment_value("CODEEVOLUTION_ACP_PERMISSION_POLICY", "deny") or "deny"
         ).strip(),
         "acp_timeout_seconds": _environment_int("CODEEVOLUTION_ACP_TIMEOUT", 300),
+        "acp_idle_timeout_seconds": _environment_int(
+            "CODEEVOLUTION_ACP_IDLE_TIMEOUT", 300
+        ),
         "disable_ssl_verification": False,
     }
 
@@ -117,6 +120,9 @@ def get_llm_config_status() -> dict:
                     "acp_permission_policy", "deny"
                 ),
                 "acp_timeout_seconds": effective.get("acp_timeout_seconds", 300),
+                "acp_idle_timeout_seconds": effective.get(
+                    "acp_idle_timeout_seconds", 300
+                ),
             }
         )
     return status
