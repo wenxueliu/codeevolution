@@ -193,9 +193,7 @@ class ACPClient:
                 continue
             if "error" in message:
                 error = message["error"]
-                raise ACPError(
-                    f"ACP {method} failed ({error.get('code')}): {error.get('message')}"
-                )
+                raise ACPError(_error_message(method, error, self._stderr_lines))
             result = message.get("result", {})
             if not isinstance(result, dict):
                 raise ACPError(f"ACP {method} returned a non-object result")
@@ -371,6 +369,32 @@ def _text_items(content: Any) -> list[str]:
             if isinstance(item, dict) and item.get("type") == "text"
         ]
     return []
+
+
+def _error_message(
+    method: str, error: dict[str, Any], stderr_lines: list[str]
+) -> str:
+    """ACP error plus the adapter's own explanation when it sent one.
+
+    ``session/new`` failures carry the useful cause in ``error.data.details``
+    (e.g. a broken bundled Claude binary); losing it turns every diagnosis into
+    "Internal error".  Adapter stderr is the fallback when there is no data.
+    """
+    code = error.get("code")
+    message = error.get("message")
+    detail = error.get("data")
+    if isinstance(detail, dict):
+        detail = detail.get("details") or detail.get("message") or detail
+    if detail is not None and not isinstance(detail, str):
+        try:
+            detail = json.dumps(detail, ensure_ascii=False)
+        except (TypeError, ValueError):
+            detail = str(detail)
+    detail = str(detail or "").strip()
+    if not detail:
+        detail = "".join(stderr_lines)[-1500:].strip()
+    suffix = f" — {detail[:2000]}" if detail else ""
+    return f"ACP {method} failed ({code}): {message}{suffix}"
 
 
 __all__ = [

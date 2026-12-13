@@ -170,7 +170,10 @@ class ACPLLMClient:
         )
         try:
             client.start()
-            client.initialize(timeout=min(120.0, _timeout(self.config)))
+            # The first `npx` run downloads the adapter; a 120s cap killed the
+            # install halfway and left a truncated Claude binary behind.  Give
+            # initialize the full prompt timeout (default 300s) instead.
+            client.initialize(timeout=_timeout(self.config))
         except Exception:
             client.close()
             raise
@@ -242,7 +245,7 @@ class ACPLLMClient:
                 client = self._ensure_connection()
                 # A fresh session per prompt keeps explanations independent;
                 # only the process and its initialize handshake are reused.
-                client.new_session(timeout=min(60.0, _timeout(self.config)))
+                client.new_session(timeout=min(120.0, _timeout(self.config)))
                 self._sessions += 1
                 result = client.prompt(prompt, timeout=_timeout(self.config))
             except (ACPError, ACPConfigError, OSError) as error:

@@ -47,6 +47,12 @@ prompt 的上下文污染），并发调用在该适配器上串行；空闲
 服务关闭时统一 `close_shared_llm_clients()`。因此批量代码解释不会为每个接口
 重启 `npx`/`claude`，只有进程崩溃或配置变化才会重新拉起。
 
+首次使用某个适配器时 `npx` 需要下载它（实测 Claude 适配器约 2 分钟）；`initialize`
+使用 `acp_timeout_seconds`（默认 300s）作为超时。不要中途杀掉安装进程，否则 npx
+缓存里的内置 `claude` 二进制会被截断，之后 `session/new` 返回 `Internal error`
+（错误详情现在会带上 `error.data.details` 与适配器 stderr）。修复：删除对应的
+`~/.npm/_npx/<hash>` 目录后重新执行 `npx -y @agentclientprotocol/claude-agent-acp`。
+
 环境变量：`CODEEVOLUTION_LLM_PROVIDER=acp`、`CODEEVOLUTION_ACP_PROVIDER`、
 `CODEEVOLUTION_ACP_COMMAND`、`CODEEVOLUTION_ACP_CWD`、
 `CODEEVOLUTION_ACP_PERMISSION_POLICY`（`deny` / `deny_edit` / `allow_once`，默认 `deny`）、

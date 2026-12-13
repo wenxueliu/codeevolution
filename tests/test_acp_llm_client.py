@@ -77,7 +77,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "session-1"}})
     elif method == "session/prompt":
         send({"jsonrpc": "2.0", "id": message["id"],
-              "error": {"code": -32000, "message": "adapter exploded"}})
+              "error": {"code": -32603, "message": "Internal error",
+                        "data": {"details": "bundled claude binary is truncated"}}})
 '''
 
 
@@ -131,7 +132,10 @@ def test_acp_completion_returns_only_agent_message_text(tmp_path):
 def test_acp_failure_is_reported_as_json_error(tmp_path):
     config = _acp_config(tmp_path, _fake_agent(tmp_path, FAILING_ACP_AGENT))
     payload = json.loads(ACPLLMClient(config).complete("classify this"))
-    assert "adapter exploded" in payload["error"]
+    assert "Internal error" in payload["error"]
+    # error.data.details carries the real cause; dropping it makes the UI
+    # report only "Internal error" (the truncated Claude binary incident).
+    assert "bundled claude binary is truncated" in payload["error"]
 
 
 def test_agent_text_ignores_reasoning_chunks():

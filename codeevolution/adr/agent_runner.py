@@ -437,8 +437,10 @@ class ACPProcess:
             self._client = client
         try:
             client.start()
-            client.initialize(timeout=min(120.0, self.timeout_seconds))
-            client.new_session(timeout=min(60.0, self.timeout_seconds))
+            # A cold `npx` install can take minutes; use the run timeout so an
+            # interrupted download does not leave a truncated adapter binary.
+            client.initialize(timeout=min(300.0, self.timeout_seconds))
+            client.new_session(timeout=min(120.0, self.timeout_seconds))
             collected: dict[str, Any] = {}
 
             def turn() -> None:
