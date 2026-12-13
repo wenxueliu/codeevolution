@@ -104,6 +104,11 @@ codeevolution interface-contract --snapshot-id <id> [-o interface-contract] [--f
 codeevolution rule-map --snapshot-id <id> [--level service|group|interface] [--format markdown|json]
 codeevolution rule-map --view-id <view-id>          # 跨服务规则（需先生成拓扑 Artifact）
 
+# 提交追溯图：从提交推断需求/问题，连接代码文件与已有用例
+codeevolution trace build --repo .                  # 构建并写入 <data>/traceability.db
+codeevolution trace show --repo . [--relations]     # 查看 JSON（--relations 附带原始边）
+codeevolution trace report --repo . -o traceability.md
+
 # Web 控制台
 codeevolution web                    # http://0.0.0.0:8765
 ```
@@ -143,6 +148,7 @@ codeevolution web                    # http://0.0.0.0:8765
 | 15 | 跨服务实体对齐 | | x | x | | | Web/API Graph View |
 | 16 | 服务发现+健康检查 | | | | | x | `discover` / `check` |
 | 17 | 公开接口契约 (SDK/Library，非 HTTP 面) | x | x | x | x | | `knowledge --snapshot-id <id> -s interface` / `interface-contract` |
+| 18 | 提交追溯图（提交 → 需求/问题 → 文件/用例） | x | x | x | x | | `trace build/show/report`；Web「追溯图」 |
 
 ADR 的核心是**用模型生成**，不是读取已有文档：
 
@@ -247,6 +253,28 @@ Agent run 的工作区、任务书、`result.json` 与日志位于
 `~/.codeevolution/adr-backtest-runs/<run-id>/`。分析发布时仍会读取
 仓库已有 ADR 进入 Snapshot facts（`-s adr`）并执行 R1/R2 结构校验；旧 Snapshot 返回
 `available: false` 而不是报错。
+
+## 提交追溯图
+
+在没有外部需求/缺陷库接入时，`trace` 直接从 git 历史推断需求与问题，并建立多对多关系图：
+
+- **节点**：`commit`、`requirement`（feat 提交聚类）、`issue`（fix 提交聚类）、`file`、`test`（代码仓已有用例）。
+- **边**：`commit -implements-> requirement`、`commit -fixes-> issue`、`issue -affects-> requirement`、
+  `commit -touches-> file`、`test -covers-> file`、`commit -changes_test-> test`、
+  `test -verifies-> commit`、`requirement/issue -verified_by-> test`。
+- **聚类**：按 Conventional Commit 的 scope（缺失时从最深业务目录推导），结合时间窗口与
+  主题相似度；`core` 这类共享层使用更紧的窗口与簇大小上限，避免把不相关功能并成一个需求。
+- **用例发现**：Python 用 `ast` 解析 `test_*` 函数与 import，JS/TS 扫描 `it()/test()` 与 import；
+  覆盖关系来自静态 import 与路径启发式，不代表运行覆盖率。
+- **置信度**：每条边保存 `confidence`、`method`、`evidence`；需求/问题本身也带置信度，
+  界面统一标注为推断结果，不能当作业务事实。
+- **一对多 / 多对多**：关系表不假设 1:1；一个提交可服务多个需求，一个需求可横跨多个提交，
+  同一提交修复多个问题也允许。
+
+数据落在 `~/.codeevolution/traceability.db`（`trace_repos` / `trace_commits` /
+`trace_requirements` / `trace_issues` / `trace_tests` / `trace_relations`）。
+API：`POST /api/traceability/build`（body `{"repo": "/abs/path"}`）与
+`GET /api/traceability?repo=/abs/path[&include_relations=true]`；Web 入口为「追溯图」页面。
 
 ## 自动打包与重启
 

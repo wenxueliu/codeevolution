@@ -10,6 +10,7 @@
           <router-link :to="knowledgeRoute" @click="menuOpen = false">{{ t('知识中心') }}</router-link>
           <router-link to="/snapshots" @click="menuOpen = false">{{ t('Snapshots') }}</router-link>
           <router-link :to="graphViewRoute" @click="menuOpen = false">{{ t('Graph View') }}</router-link>
+          <router-link to="/traceability" @click="menuOpen = false">{{ t('追溯图') }}</router-link>
         </div>
         <div class="nav-right">
           <span v-if="repoName" class="nav-repo">{{ repoName }}</span>

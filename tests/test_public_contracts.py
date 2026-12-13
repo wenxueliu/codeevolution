@@ -223,6 +223,8 @@ def test_openapi_path_snapshot():
         "/api/terms/{term_id}/evidence",
         "/api/terms/{term_id}/evidence-package",
         "/api/terms/{term_id}/review",
+        "/api/traceability",
+        "/api/traceability/build",
         "/api/ui-recordings",
         "/api/ui-recordings/start",
         "/api/ui-recordings/{recording_id}/checkpoints",

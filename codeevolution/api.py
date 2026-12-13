@@ -4002,6 +4002,61 @@ def run_ui_recording(recording_id: int):
         raise HTTPException(400, str(error)) from error
 
 
+class TraceBuildRequest(BaseModel):
+    repo: str = Field(min_length=1, description="Local git repository path")
+
+
+def _trace_store():
+    from .traceability.store import TraceStore
+
+    return TraceStore(data_dir() / "traceability.db")
+
+
+@app.post("/api/traceability/build")
+def build_traceability(request: TraceBuildRequest):
+    from .traceability.build import build_graph
+    from .traceability.git_history import TraceGitError
+
+    try:
+        graph = build_graph(request.repo)
+    except (ValueError, TraceGitError) as error:
+        raise HTTPException(400, str(error)) from error
+    store = _trace_store()
+    try:
+        store.save(graph)
+    finally:
+        store.close()
+    return {"built": True, "repo": graph.repo, "summary": graph.as_dict()["summary"]}
+
+
+@app.get("/api/traceability")
+def get_traceability(repo: str = Query(..., min_length=1), include_relations: bool = False):
+    store = _trace_store()
+    try:
+        data = store.get(repo)
+        if data is None:
+            return {
+                "built": False,
+                "repo": {"path": str(Path(repo).expanduser().resolve())},
+                "summary": {
+                    "commits": 0,
+                    "requirements": 0,
+                    "issues": 0,
+                    "tests": 0,
+                    "relations": 0,
+                },
+                "commits": [],
+                "requirements": [],
+                "issues": [],
+                "tests": [],
+            }
+        if include_relations:
+            data["relations"] = store.relations(data["repo"]["id"], limit=5000)
+    finally:
+        store.close()
+    return data
+
+
 app.add_exception_handler(HTTPException, _topology_http_exception_handler)
 app.add_exception_handler(RequestValidationError, _topology_validation_exception_handler)
 _route_app = app

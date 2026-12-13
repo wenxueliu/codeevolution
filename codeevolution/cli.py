@@ -2514,6 +2514,29 @@ def main():
     p.add_argument("--output", "-o", default="", help="Atomically write canonical JSON to this file")
     p.set_defaults(handler=cmd_flow)
 
+    p = subparsers.add_parser(
+        "trace", help="Build a commit / requirement / issue / test traceability graph"
+    )
+    trace_sub = p.add_subparsers(dest="trace_command", required=True)
+    for name, help_text in (
+        ("build", "Read git history and tests, infer requirements/issues, persist the graph"),
+        ("show", "Print the stored traceability graph as JSON"),
+        ("report", "Render the stored graph as a Markdown report"),
+    ):
+        sub = trace_sub.add_parser(name, help=help_text)
+        sub.add_argument(
+            "--repo", "-r", default=".", help="Repository path (default: current directory)"
+        )
+        sub.add_argument(
+            "--db",
+            default="",
+            help="Traceability SQLite path (default: <data dir>/traceability.db)",
+        )
+        sub.add_argument("--relations", action="store_true", help="Include raw relation edges")
+        sub.add_argument("--json", action="store_true", help="Print the graph as JSON")
+        sub.add_argument("--output", "-o", default="", help="Report output path (report)")
+        sub.set_defaults(handler=cmd_trace)
+
     args = parser.parse_args()
 
     if args.command is None:
@@ -2659,6 +2682,87 @@ def cmd_flow(args):
     except CLIContractError as error:
         _fail(str(error), error.code)
     except ValueError as error:
+        _fail(str(error), 2)
+
+
+def cmd_trace(args):
+    """Build or read the commit-centred traceability graph."""
+    from .paths import data_dir
+    from .traceability.build import build_graph
+    from .traceability.git_history import TraceGitError
+    from .traceability.render import render_markdown
+    from .traceability.store import TraceStore
+
+    repo = Path(args.repo).expanduser().resolve()
+    db_path = Path(args.db).expanduser() if args.db else data_dir() / "traceability.db"
+    try:
+        if args.trace_command == "build":
+            graph = build_graph(repo)
+            store = TraceStore(db_path)
+            try:
+                store.save(graph)
+            finally:
+                store.close()
+            if args.json:
+                print(
+                    json.dumps(
+                        graph.as_dict(include_relations=args.relations),
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                return
+            summary = graph.as_dict()["summary"]
+            print(f"\n提交追溯图: {repo}")
+            print(
+                f"  HEAD {graph.repo['head'][:12]}  提交 {summary['commits']}  "
+                f"需求 {summary['requirements']}  问题 {summary['issues']}  "
+                f"用例 {summary['tests']}  关系 {summary['relations']}"
+            )
+            print("\n需求（前 10）:")
+            for item in graph.requirements[:10]:
+                print(
+                    f"  {item['id']:18s} {item['title'][:46]:48s} "
+                    f"commits={item['commit_count']:2d} "
+                    f"tests={len(item['test_ids']):2d} conf={item['confidence']}"
+                )
+            print("\n问题（前 10）:")
+            for item in graph.issues[:10]:
+                print(
+                    f"  {item['id']:18s} {item['title'][:46]:48s} "
+                    f"commits={item['commit_count']:2d} "
+                    f"reqs={(','.join(item['requirement_ids']) or '-'):22s} "
+                    f"tests={len(item['test_ids']):2d}"
+                )
+            print()
+            return
+
+        store = TraceStore(db_path)
+        try:
+            data = store.get(repo)
+            if data is None:
+                _fail(
+                    f"no traceability graph for {repo}; run `codeevolution trace build --repo {repo}`",
+                    2,
+                )
+            if args.relations:
+                data["relations"] = store.relations(data["repo"]["id"])
+        finally:
+            store.close()
+
+        if args.trace_command == "show":
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return
+
+        markdown = render_markdown(data)
+        if args.output:
+            target = Path(args.output).expanduser()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(markdown, encoding="utf-8")
+            print(f"wrote {target}")
+        else:
+            print(markdown)
+    except (ValueError, TraceGitError) as error:
         _fail(str(error), 2)
 
 

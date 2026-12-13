@@ -64,8 +64,8 @@ describe('repository and knowledge pages', () => {
       },
     })
     const links = wrapper.findAll('.nav-links a')
-    expect(links.map(link => link.text())).toEqual(['知识中心', '快照', '图谱视图'])
-    expect(links.map(link => link.attributes('href'))).toEqual(['/knowledge', '/snapshots', '/graph-views'])
+    expect(links.map(link => link.text())).toEqual(['知识中心', '快照', '图谱视图', '追溯图'])
+    expect(links.map(link => link.attributes('href'))).toEqual(['/knowledge', '/snapshots', '/graph-views', '/traceability'])
   })
 
   it('toggles the collapsible navigation menu used on narrow viewports', async () => {
