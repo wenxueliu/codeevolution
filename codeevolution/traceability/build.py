@@ -137,6 +137,52 @@ def build_graph(repo_path: str | Path) -> TraceGraph:
         issue_by_id[relation.src_id]["requirement_ids"].append(relation.dst_id)
         requirement_by_id[relation.dst_id]["issue_ids"].append(relation.src_id)
 
+    # A malformed commit can serve more than one requirement.  The primary
+    # cluster edge above is one per commit; add conservative secondary edges
+    # when the commit shares at least two code files with another requirement.
+    requirement_files = {
+        requirement["id"]: set(requirement.get("code_files") or [])
+        for requirement in requirements
+    }
+    for commit in commits:
+        item = commits_by_sha[commit.sha]
+        primary = set(item["requirement_ids"])
+        commit_files = {change.path for change in commit.code_files}
+        if not commit_files:
+            continue
+        secondary: list[tuple[float, str, set[str]]] = []
+        for requirement in requirements:
+            requirement_id = requirement["id"]
+            if requirement_id in primary:
+                continue
+            shared = commit_files & requirement_files[requirement_id]
+            if len(shared) < 2:
+                continue
+            union = commit_files | requirement_files[requirement_id]
+            jaccard = len(shared) / len(union) if union else 0.0
+            if jaccard >= 0.35:
+                secondary.append((jaccard, requirement_id, shared))
+        for jaccard, requirement_id, shared in sorted(
+            secondary, key=lambda entry: (-entry[0], entry[1])
+        )[:2]:
+            add(
+                Relation(
+                    src_type="commit",
+                    src_id=commit.sha,
+                    dst_type="requirement",
+                    dst_id=requirement_id,
+                    predicate="implements",
+                    confidence=round(min(0.45, 0.2 + 0.35 * jaccard), 3),
+                    method="file_overlap",
+                    evidence={
+                        "shared_files": sorted(shared)[:8],
+                        "jaccard": round(jaccard, 3),
+                        "secondary": True,
+                    },
+                )
+            )
+            item["requirement_ids"].append(requirement_id)
+
     test_dicts = _test_dicts(tests)
     tests_by_path: dict[str, list[dict]] = defaultdict(list)
     tests_covering: dict[str, list[dict]] = defaultdict(list)
