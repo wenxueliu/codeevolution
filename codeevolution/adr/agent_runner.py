@@ -20,8 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..acp_providers import (
+    DEFAULT_ACP_COMMANDS,
+    normalize_provider,
+    supported_providers_text,
+)
 from ..semantic.acp_client import ACPClient, ACPError, ACPTimeoutError
-from ..semantic.acp_llm_client import DEFAULT_ACP_COMMANDS, normalize_provider
 
 MAX_LOG_BYTES = 2_000_000
 KILL_GRACE_SECONDS = 5.0
@@ -98,7 +102,7 @@ def acp_agent_command(settings: dict[str, Any] | None = None) -> list[str]:
     preset = DEFAULT_ACP_COMMANDS.get(provider)
     if not preset:
         raise AgentRunnerError(
-            f"不支持的 ACP Agent: {provider or '<empty>'}（可选: claude, codex, opencode）"
+            f"不支持的 ACP Agent: {provider or '<empty>'}（可选: {supported_providers_text()}）"
         )
     return list(preset)
 

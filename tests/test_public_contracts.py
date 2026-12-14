@@ -105,6 +105,7 @@ def test_openapi_path_snapshot():
     schema = app.openapi()
     assert schema["info"]["title"] == "CodeEvolution API"
     assert sorted(schema["paths"]) == [
+        "/api/acp-providers",
         "/api/adr/agent-settings",
         "/api/adr/backtest-runs",
         "/api/adr/backtest-runs/batch",

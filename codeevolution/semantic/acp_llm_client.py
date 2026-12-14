@@ -21,20 +21,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..acp_providers import (
+    ACP_PROVIDERS,
+    DEFAULT_ACP_COMMANDS,
+    normalize_provider,
+    supported_providers_text,
+)
 from ..paths import data_dir
 from .acp_client import ACPClient, ACPError, agent_text
 
 logger = logging.getLogger(__name__)
-
-#: Providers with a published ACP adapter command (see harness_framework).
-ACP_PROVIDERS = ("claude", "codex", "opencode")
-
-#: Default adapter argv per provider; ``opencode`` ships its own ACP server.
-DEFAULT_ACP_COMMANDS: dict[str, list[str]] = {
-    "claude": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
-    "codex": ["npx", "-y", "@agentclientprotocol/codex-acp"],
-    "opencode": ["opencode", "acp"],
-}
 
 ACP_PERMISSION_POLICIES = ("deny", "allow_once", "deny_edit")
 DEFAULT_PERMISSION_POLICY = "deny"
@@ -44,14 +40,6 @@ DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 
 class ACPConfigError(RuntimeError):
     """The ACP section of the model configuration cannot be resolved."""
-
-
-def normalize_provider(value: Any) -> str:
-    return value.strip().lower() if isinstance(value, str) else ""
-
-
-def supported_providers_text() -> str:
-    return ", ".join(ACP_PROVIDERS)
 
 
 def resolve_acp_command(config: dict[str, Any]) -> list[str]:

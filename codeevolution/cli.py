@@ -14,6 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .acp_providers import ACP_PROVIDERS, supported_providers_text
 from .application.snapshot_runtime import SnapshotRuntime
 from .domain.topology import canonical_json
 from .mcp_server import run_server
@@ -2239,8 +2240,8 @@ def main():
     )
     agent_config.add_argument(
         "--acp-provider", dest="acp_provider", default=None,
-        choices=["claude", "codex", "opencode"],
-        help="ACP adapter preset for the acp runner (claude/codex/opencode)",
+        choices=list(ACP_PROVIDERS),
+        help=f"ACP adapter preset for the acp runner ({supported_providers_text()})",
     )
     agent_config.add_argument(
         "--command", dest="agent_command_template", default=None,

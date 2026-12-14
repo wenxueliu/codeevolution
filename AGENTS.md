@@ -40,6 +40,12 @@ CodeEvolution 三大子系统：
   也可配置自定义 argv。适配器只返回文本（忽略 thought chunk），不参与仓库读写：
   默认权限 `deny`，工作目录默认 `~/.codeevolution/acp-workspace`。
 
+新增一个预设 Agent 只需在 `codeevolution/acp_providers.py` 的 `ACP_PROVIDER_SPECS`
+增加一条 `{id, label, command}`：配置校验、`GET /api/acp-providers` 目录、CLI 的
+`--acp-provider`、Pydantic 校验、ADR runner 与 Web 两处下拉都从该注册表派生，
+前端只在末尾追加「自定义命令」选项。适配器没有对应的 preset 时，直接在页面选
+「自定义命令」即可，无需改代码。
+
 一个配置只保留一个适配器进程：`build_llm_client()` 按配置指纹复用
 `ACPLLMClient`，每次 `complete()` 在同一进程上新建 `session/new`（避免上一次
 prompt 的上下文污染），并发调用在该适配器上串行；空闲

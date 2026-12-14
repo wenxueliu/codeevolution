@@ -825,9 +825,7 @@
                     <label v-if="adrAgentSettingsForm.runner === 'acp'" class="adr-field" data-testid="adr-agent-acp-provider">
                       <span>{{ t('ACP Agent') }}</span>
                       <select v-model="adrAgentSettingsForm.acp_provider" data-testid="adr-agent-acp-provider-select">
-                        <option value="claude">Claude Code</option>
-                        <option value="codex">Codex</option>
-                        <option value="opencode">OpenCode</option>
+                        <option v-for="provider in adrAcpProviders" :key="provider.id" :value="provider.id">{{ provider.label }}</option>
                       </select>
                     </label>
                     <label v-if="adrAgentSettingsForm.runner === 'custom' || adrAgentSettingsForm.runner === 'acp'" class="adr-field" data-testid="adr-agent-custom">
@@ -1332,6 +1330,7 @@ import InterfacePolicy from '../components/InterfacePolicy.vue'
 import RuleMap from '../components/RuleMap.vue'
 import TopologyGraph from '../components/TopologyGraph.vue'
 import { locale, t } from '../i18n.js'
+import { fetchAcpProviders, withCurrentProvider } from '../lib/acpProviders.js'
 
 function snapshotIdFromRoute(route) {
   return route?.query?.snapshot_id
@@ -1443,6 +1442,7 @@ export default {
       adrAgentElapsed: 0, adrAgentPollTimer: null, adrAgentRequestInFlight: false, adrAgentCancelling: false,
       adrAgentSettings: null, adrAgentSettingsSaving: false, adrAgentSettingsError: '', adrAgentSettingsNotice: '',
       adrAgentSettingsForm: { runner: 'dsh', command: '', acp_provider: 'claude', timeout_seconds: 600, fallback_to_prompt: true, write_report: true, native_tools: true },
+      adrAcpProviders: [],
       adrBatchBacktest: null, adrBatchBacktestStarting: false, adrBatchBacktestPollTimer: null,
       adrBatchBacktestRequestInFlight: false, adrBatchBacktestCancelling: false, adrSelectedDraftIds: [],
       adrReviewRating: null, adrReviewComment: '', adrReviewReviewer: '', adrReviewing: false, adrReviewError: '', adrReviewNotice: '',
@@ -3402,8 +3402,15 @@ export default {
     },
     async loadAdrAgentSettings() {
       try {
-        const data = await this.$api.get('/api/adr/agent-settings')
+        const [data, providers] = await Promise.all([
+          this.$api.get('/api/adr/agent-settings'),
+          fetchAcpProviders(this.$api),
+        ])
         this.applyAdrAgentSettings(data)
+        this.adrAcpProviders = withCurrentProvider(
+          providers,
+          this.adrAgentSettingsForm.acp_provider,
+        )
         this.adrAgentSettingsError = ''
       } catch (err) {
         this.adrAgentSettingsError = this.adrErrorMessage(err, '读取 Agent 设置失败')

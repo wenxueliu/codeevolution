@@ -19,7 +19,7 @@
             <option value="openai">{{ t('OpenAI 兼容 API') }}</option>
             <option value="acp">{{ t('ACP Agent') }}</option>
           </select>
-          <span>{{ t('ACP 通过本机 Agent 适配器（claude / codex / opencode / 自定义命令）执行模型调用，不在服务内直连模型 API。') }}</span>
+          <span>{{ t('ACP 通过本机 Agent 适配器执行模型调用，可在下方选择 Agent 或填写自定义命令。') }}</span>
         </label>
 
         <template v-if="form.provider === 'acp'">
@@ -27,9 +27,7 @@
             <label>
               {{ t('ACP Agent') }}
               <select v-model="form.acp_provider" data-testid="llm-acp-provider">
-                <option value="claude">Claude Code</option>
-                <option value="codex">Codex</option>
-                <option value="opencode">OpenCode</option>
+                <option v-for="provider in acpProviders" :key="provider.id" :value="provider.id">{{ provider.label }}</option>
                 <option value="custom">{{ t('自定义命令') }}</option>
               </select>
             </label>
@@ -116,6 +114,7 @@
 <script>
 import UiState from './UiState.vue'
 import { t } from '../i18n.js'
+import { fetchAcpProviders, withCurrentProvider } from '../lib/acpProviders.js'
 
 export default {
   name: 'LLMSettings',
@@ -129,6 +128,7 @@ export default {
     error: '',
     success: '',
     settings: {},
+    acpProviders: [],
     form: {
       provider: 'openai',
       model: 'gpt-4o-mini',
@@ -161,7 +161,12 @@ export default {
     async load() {
       this.loading = true; this.error = ''; this.success = ''
       try {
-        this.settings = await this.$api.get('/api/llm-config')
+        const [settings, providers] = await Promise.all([
+          this.$api.get('/api/llm-config'),
+          fetchAcpProviders(this.$api),
+        ])
+        this.settings = settings
+        this.acpProviders = withCurrentProvider(providers, settings.acp_provider)
         const toNum = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null
         this.form = {
           provider: this.settings.provider === 'acp' ? 'acp' : 'openai',

@@ -15,6 +15,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from ..acp_providers import ACP_PROVIDERS
 from ..paths import data_dir
 from ..platform import (
     atomic_replace,
@@ -25,7 +26,6 @@ from ..platform import (
 )
 
 PROVIDERS = ("openai", "acp")
-ACP_PROVIDERS = ("claude", "codex", "opencode")
 ACP_PERMISSION_POLICIES = ("deny", "allow_once", "deny_edit")
 ACP_FIELDS = (
     "acp_provider",

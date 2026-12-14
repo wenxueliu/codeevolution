@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
 
+from .acp_providers import acp_provider_pattern, provider_catalog
 from .adr.service import MAX_BATCH_COMMITS, AdrServiceError
 from .adr.store import max_list_limit
 from .analysis.knowledge.node_rule import NodeRuleService
@@ -161,7 +162,7 @@ class LLMConfigRequest(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     # ACP transport (provider="acp"); the adapter command wins over the preset.
     acp_provider: str | None = Field(
-        default=None, pattern="^(claude|codex|opencode|custom)$"
+        default=None, pattern=acp_provider_pattern(include_custom=True)
     )
     acp_command: str | None = Field(default=None, max_length=4000)
     acp_cwd: str | None = Field(default=None, max_length=1000)
@@ -272,7 +273,7 @@ class AdrAgentSettingsRequest(BaseModel):
     )
     command: str | None = Field(default=None, max_length=4000)
     acp_provider: str | None = Field(
-        default=None, pattern="^(claude|codex|opencode)$"
+        default=None, pattern=acp_provider_pattern()
     )
     timeout_seconds: int | None = Field(default=None, ge=30, le=3600)
     idle_timeout_seconds: int | None = Field(default=None, ge=15, le=1800)
@@ -2178,6 +2179,12 @@ def llm_status():
     from .semantic.config import get_llm_config_status
 
     return get_llm_config_status()
+
+
+@app.get("/api/acp-providers")
+def get_acp_providers():
+    """Preset ACP agents for the Web console; one code entry feeds every UI."""
+    return {"providers": provider_catalog()}
 
 
 @app.get("/api/llm-config")
