@@ -10,6 +10,7 @@ import shlex
 import sys
 
 import pytest
+from fastapi import HTTPException
 
 from codeevolution.api import (
     LLMConfigRequest,
@@ -304,3 +305,41 @@ def test_factory_shares_one_adapter_per_configuration(tmp_path, monkeypatch):
     lines = marker.read_text(encoding="utf-8").splitlines()
     assert lines.count("initialize") == 1
     assert lines.count("session") == 2
+
+
+AUTH_FAILING_ACP_AGENT = r'''
+import json, sys
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {
+            "protocolVersion": 1, "agentCapabilities": {},
+            "agentInfo": {"name": "auth-failing", "version": "1"}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s-1"}})
+    elif method == "session/prompt":
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "s-1",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text",
+                                   "text": "Missing environment variable: `CMD_API_KEY`."}}}})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+'''
+
+
+def test_connection_probe_rejects_acp_auth_error_text(tmp_path, monkeypatch):
+    """A non-empty adapter reply is not proof of a working agent."""
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, AUTH_FAILING_ACP_AGENT))
+    monkeypatch.setattr(
+        "codeevolution.semantic.config.get_llm_config", lambda: config
+    )
+    with pytest.raises(HTTPException) as error:
+        probe_llm_settings()
+    assert error.value.status_code == 502
+    assert "CMD_API_KEY" in error.value.detail

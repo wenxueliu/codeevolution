@@ -2281,6 +2281,7 @@ def test_llm_settings():
     # Reasoning models spend tokens on reasoning_content before emitting
     # content; an 8-token budget is consumed entirely by reasoning, yielding
     # an empty content. 128 tokens gives the probe headroom to actually answer.
+    provider = get_llm_provider(config)
     content = build_llm_client(config).complete("Reply with exactly: OK", 128, 0)
     if not content:
         raise HTTPException(502, "LLM 未返回内容，请检查模型与服务地址")
@@ -2290,11 +2291,20 @@ def test_llm_settings():
         parsed = None
     if isinstance(parsed, dict) and parsed.get("error"):
         raise HTTPException(502, f"连接失败：{parsed['error']}")
+    # An ACP adapter reports auth/provider failures as ordinary assistant text
+    # ("Missing environment variable: ..."), so a non-empty reply alone is not
+    # proof the agent can answer.  The probe asks for exactly "OK".
+    if provider == "acp" and "OK" not in content.upper():
+        raise HTTPException(
+            502,
+            "ACP Agent 未返回预期回复，请检查其登录/凭据与模型配置："
+            + content.strip()[:800],
+        )
     return {
         "ok": True,
         "message": "连接成功",
         "model": config.get("model", ""),
-        "provider": get_llm_provider(config),
+        "provider": provider,
     }
 
 
