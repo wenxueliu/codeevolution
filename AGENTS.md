@@ -25,6 +25,27 @@ CodeEvolution 三大子系统：
 - **代码解析完全委托 CodeGraph**（`@colbymchenry/codegraph` v0.9.x）：直接读目标仓库 `.codegraph/codegraph.db`（SQLite）取图谱，无需 CodeGraph 服务进程；使用前需在目标仓库先跑 `codegraph init`；覆盖 30+ 语言。
 
 
+
+## 跨平台支持（Windows / Linux / macOS）
+
+**本服务必须同时支持 Windows、Linux、macOS**，不能只保证开发机（Linux）能跑。功能、脚本、子进程、文件读写都要在三平台成立；平台差异只允许出现在 `codeevolution/platform.py`。
+
+### 硬性规则
+
+1. 进程启动/终止统一走 `platform.start_process()` / `platform.terminate_process()`：POSIX 用进程组 `SIGTERM → SIGKILL`，Windows 用 `creationflags` + `taskkill /T`。业务代码禁止直接 `os.killpg` / `os.getpgid` / `preexec_fn`。
+2. 配置中的命令行用 `platform.split_command()` 解析、`platform.join_command()` 展示/记录。禁止用 `shlex.split()` 解析 Windows 路径（POSIX 规则会吃掉反斜杠）；`bytes` 命令按 UTF-8 → GB18030 回退解码。
+3. 子进程 stdio 固定 UTF-8：`text=True` 必须同时给 `encoding="utf-8", errors="replace"`，不能依赖 Windows ANSI 代码页（中文环境是 GBK），否则 ACP JSON-RPC / Agent 输出会乱码。
+4. 文件读取统一走 `codeevolution/text_encoding.py`（BOM / UTF-16 / GB18030）；写入显式 `encoding="utf-8"`，ADR 与 `index.md` 按现有约定带 BOM。
+5. 路径只用 `pathlib.Path` / `os.path`，禁止硬编码 `/`、`/tmp`、`~`；临时目录用 `tempfile`，不假设大小写敏感、路径长度 <260 或 POSIX 权限位。
+6. 禁止把 POSIX-only 原语引入业务代码：`fcntl`、`termios`、`pwd`、`os.fork`、`os.getuid`、无保护的 `signal.SIGKILL`、`chmod` 权限假设等。
+7. 平台分支必须可测：涉及平台差异的函数要提供可注入参数（例如 `split_command(raw, windows=True)`），测试覆盖另一平台分支，不能只靠"在 Windows 上手动跑一遍"。
+
+### Windows 专项检查
+
+- PowerShell / cmd 下启动服务、`npm` 脚本与 `npx` 适配器均可用，路径中的空格、中文与 GBK 字节不能导致解析失败。
+- 取消/超时必须连子进程树一起退出（`npx → node → claude/codex`），不能留下孤儿进程。
+- 前端构建、重启脚本与测试命令在 Windows 下不依赖 Bash 专有语法。
+
 ## 模型调用（OpenAI 兼容 / ACP）
 
 所有模型调用（ADR 生成、代码/接口解释、业务规则、术语识别、问答、Phase 3 抽取）统一经
@@ -379,3 +400,4 @@ curl -s http://127.0.0.1:8765/api/repos | head -c 200
 1、功能开发完成之后做API集成测试（按需Mock），UI 自动化，不做 UT
 2、要考虑国际化，支持中文和英文
 3、完成一个功能，有代码修改时，自动提交并重启服务
+4、必须同时支持 Windows、Linux、macOS；平台差异统一收敛到 `codeevolution/platform.py`，不得引入 POSIX-only 原语（详见「跨平台支持」）
