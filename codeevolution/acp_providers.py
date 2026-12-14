@@ -13,8 +13,9 @@ two use the official Zed adapters through ``npx``.
 from __future__ import annotations
 
 import re
-import shlex
 from typing import Any
+
+from .platform import join_command
 
 ACP_PROVIDER_SPECS: tuple[dict[str, Any], ...] = (
     {
@@ -78,7 +79,7 @@ def provider_catalog() -> list[dict[str, str]]:
         {
             "id": str(spec["id"]),
             "label": str(spec["label"]),
-            "command": shlex.join(spec["command"]),
+            "command": join_command(spec["command"]),
         }
         for spec in ACP_PROVIDER_SPECS
     ]

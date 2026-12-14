@@ -19,6 +19,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from ..platform import start_process, terminate_process
+
 ACP_PROTOCOL_VERSION = 1
 
 
@@ -84,7 +86,11 @@ class ACPClient:
         child_env = os.environ.copy()
         child_env.update(self.env)
         try:
-            self.process = subprocess.Popen(
+            # ACP JSON-RPC is UTF-8 by spec; pinning the encoding avoids the
+            # Windows ANSI code page (GBK on a Chinese Windows) mojibaking
+            # adapter text, and the platform helper isolates the process tree
+            # on both POSIX and Windows.
+            self.process = start_process(
                 self.command,
                 cwd=self.cwd,
                 env=child_env,
@@ -92,8 +98,9 @@ class ACPClient:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
-                start_new_session=True,
             )
         except OSError as exc:
             raise ACPError(f"cannot start ACP agent {self.command[0]}: {exc}") from exc
@@ -227,14 +234,17 @@ class ACPClient:
                     process.stdin.close()
                 process.wait(timeout=self.CLOSE_TIMEOUT_SECONDS)
             except (OSError, subprocess.TimeoutExpired):
-                process.terminate()
+                # POSIX: SIGTERM → SIGKILL for the process group; Windows:
+                # `taskkill /T`, since os.killpg is unavailable there.
+                terminate_process(
+                    process, tree=True, grace_seconds=self.CLOSE_TIMEOUT_SECONDS
+                )
                 try:
                     process.wait(timeout=self.CLOSE_TIMEOUT_SECONDS)
                 except (OSError, subprocess.TimeoutExpired):
-                    process.kill()
                     try:
-                        process.wait(timeout=self.CLOSE_TIMEOUT_SECONDS)
-                    except (OSError, subprocess.TimeoutExpired):
+                        process.kill()
+                    except OSError:
                         pass
 
     def _send(self, message: dict[str, Any]) -> None:

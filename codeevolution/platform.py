@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import ntpath
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -20,6 +21,8 @@ import unicodedata
 import warnings
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Literal
+
+from .text_encoding import decode_text_bytes
 
 
 class PlatformCapabilityError(RuntimeError):
@@ -36,8 +39,17 @@ def start_process(
     env: dict[str, str] | None = None,
     new_process_group: bool = True,
     no_window: bool = False,
+    text: bool = False,
+    encoding: str = "utf-8",
+    errors: str = "replace",
+    bufsize: int = -1,
 ) -> subprocess.Popen:
-    """Start a child with the platform's isolated-process defaults."""
+    """Start a child with the platform's isolated-process defaults.
+
+    Agents and ACP adapters speak UTF-8 on stdio; ``text=True`` therefore always
+    pins ``encoding="utf-8"`` instead of the Windows ANSI code page (GBK on a
+    Chinese Windows), which would mojibake adapter output.
+    """
     if not argv or any(not isinstance(value, str) or "\x00" in value for value in argv):
         raise ValueError("process argv must contain safe strings")
     options: dict[str, Any] = {
@@ -47,6 +59,10 @@ def start_process(
         "stderr": stderr,
         "close_fds": True,
     }
+    if text:
+        options.update(
+            {"text": True, "encoding": encoding, "errors": errors, "bufsize": bufsize}
+        )
     if env is not None:
         options["env"] = env
     if os.name == "nt":
@@ -61,6 +77,117 @@ def start_process(
         # when the Windows caller only requested CREATE_NO_WINDOW semantics.
         options["start_new_session"] = True
     return subprocess.Popen(list(argv), **options)
+
+
+def _decode_command_text(value: str | bytes | bytearray | None) -> str:
+    """Command text as Unicode.
+
+    ``str`` is already decoded; legacy Windows callers may still hand over GBK
+    bytes (command lines captured from a console), so bytes go through the same
+    UTF-8 → GB18030 fallback used for repository text.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return decode_text_bytes(bytes(value))[0]
+    return str(value)
+
+
+def _split_windows_command(text: str) -> list[str]:
+    """Split a command line with Windows path/quoting semantics.
+
+    POSIX ``shlex`` strips backslashes, which turns ``C:\\tools\\adapter.exe``
+    into ``C:toolsadapter.exe`` and breaks every Windows path.  Double quotes
+    follow CommandLineToArgvW rules; single quotes are also accepted as a
+    convenience because users often copy POSIX-style examples into the page.
+    A trailing ``\\`` before the closing quote is tolerated (``"C:\\dir\\"``)
+    instead of leaving the quote unclosed.
+    """
+    argv: list[str] = []
+    current: list[str] = []
+    quote = ""
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+                index += 1
+                continue
+            if quote == '"' and char == "\\":
+                end = index
+                while end < length and text[end] == "\\":
+                    end += 1
+                count = end - index
+                if end < length and text[end] == '"':
+                    if end == length - 1:
+                        # Forgiving closing quote: keep the backslash, end quote.
+                        current.append("\\" * count)
+                        quote = ""
+                        index = end + 1
+                        continue
+                    current.append("\\" * (count // 2))
+                    if count % 2:
+                        current.append('"')
+                        end += 1
+                    index = end
+                    continue
+                current.append("\\" * count)
+                index = end
+                continue
+            current.append(char)
+            index += 1
+            continue
+        if char in " \t":
+            if current:
+                argv.append("".join(current))
+                current = []
+            index += 1
+            continue
+        if char in {chr(34), "'"}:
+            quote = char
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    if quote:
+        raise ValueError("命令引号不匹配：缺少结束的引号")
+    if current:
+        argv.append("".join(current))
+    return argv
+
+
+def split_command(
+    raw: str | bytes | bytearray | None, *, windows: bool | None = None
+) -> list[str]:
+    """Parse a configured command line for the current (or given) platform.
+
+    ``windows`` is injectable so the Windows rules stay testable on POSIX CI.
+    Raises ``ValueError`` with an actionable message on unbalanced quotes.
+    """
+    text = _decode_command_text(raw)
+    if not text.strip():
+        return []
+    is_windows = os.name == "nt" if windows is None else windows
+    if is_windows:
+        return _split_windows_command(text)
+    try:
+        return shlex.split(text)
+    except ValueError as error:
+        raise ValueError(f"命令引号不匹配：{error}") from error
+
+
+def join_command(argv: list[str] | tuple[str, ...]) -> str:
+    """Render argv for display/logging with the platform's quoting rules."""
+    args = [str(item) for item in argv]
+    if not args:
+        return ""
+    if os.name == "nt":
+        return subprocess.list2cmdline(args)
+    return shlex.join(args)
 
 
 def is_reparse_point(path: str | Path) -> bool:

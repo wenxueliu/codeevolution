@@ -8,12 +8,15 @@ import pytest
 
 from codeevolution.platform import (
     atomic_rename,
+    join_command,
     manifest_collision_key,
     normalize_manifest_path,
     open_beneath,
     process_exists,
     set_private_permissions,
+    split_command,
     sqlite_readonly_uri,
+    start_process,
     terminate_process,
 )
 
@@ -126,3 +129,108 @@ def test_windows_private_acl_excludes_public_principals(tmp_path):
         acl = result.stdout.lower()
         assert "everyone" not in acl
         assert "builtin\\users" not in acl
+
+
+# ── command line parsing / stdio encoding / process trees ─────────────
+
+
+def test_split_command_windows_preserves_backslashes_and_quotes():
+    argv = split_command(
+        r'"C:\Program Files\node.exe" "C:\工具\adapter.js" --stdio',
+        windows=True,
+    )
+    assert argv == [
+        r"C:\Program Files\node.exe",
+        r"C:\工具\adapter.js",
+        "--stdio",
+    ]
+    # Unquoted Windows paths keep their separators too (POSIX shlex would eat
+    # every backslash).
+    assert split_command(r"C:\tools\adapter.exe --flag", windows=True) == [
+        r"C:\tools\adapter.exe",
+        "--flag",
+    ]
+
+
+def test_split_command_windows_accepts_single_quotes_for_convenience():
+    assert split_command("'C:\\Program Files\\x.exe' --flag", windows=True) == [
+        r"C:\Program Files\x.exe",
+        "--flag",
+    ]
+
+
+def test_split_command_posix_rules_are_unchanged():
+    assert split_command("npx -y '@scope/adapter' --flag") == [
+        "npx",
+        "-y",
+        "@scope/adapter",
+        "--flag",
+    ]
+    assert split_command('--x="a b"') == ["--x=a b"]
+
+
+def test_split_command_decodes_gbk_bytes():
+    raw = "工具 适配器 --stdio".encode("gb18030")
+    assert split_command(raw, windows=True) == ["工具", "适配器", "--stdio"]
+    assert split_command(b"npx -y @scope/adapter") == [
+        "npx",
+        "-y",
+        "@scope/adapter",
+    ]
+
+
+def test_split_command_rejects_unbalanced_quotes():
+    with pytest.raises(ValueError, match="引号"):
+        split_command('"C:\\Program Files', windows=True)
+    with pytest.raises(ValueError, match="引号"):
+        split_command("'unclosed")
+
+
+def test_join_command_quotes_for_the_current_platform():
+    assert join_command(["npx", "-y", "@scope/adapter"]) == "npx -y @scope/adapter"
+    assert join_command(["a b", "c"]) == "'a b' c"
+    assert join_command([]) == ""
+
+
+def test_start_process_pins_utf8_when_text_is_requested(monkeypatch, tmp_path):
+    captured = {}
+
+    class FakeProcess:
+        pass
+
+    def fake_popen(argv, **kwargs):
+        captured["argv"] = argv
+        captured["kwargs"] = kwargs
+        return FakeProcess()
+
+    monkeypatch.setattr("codeevolution.platform.subprocess.Popen", fake_popen)
+    start_process(["agent", "acp"], cwd=tmp_path, text=True, bufsize=1)
+
+    assert captured["kwargs"]["text"] is True
+    assert captured["kwargs"]["encoding"] == "utf-8"
+    assert captured["kwargs"]["errors"] == "replace"
+    # Platform isolation: a POSIX process group, Windows creation flags.
+    if os.name == "nt":
+        assert "creationflags" in captured["kwargs"]
+    else:
+        assert captured["kwargs"]["start_new_session"] is True
+
+
+def test_start_process_roundtrips_chinese_output(tmp_path):
+    process = start_process(
+        [sys.executable, "-c", "print('中文 OK')"],
+        cwd=tmp_path,
+        text=True,
+        encoding="utf-8",
+    )
+    stdout, _stderr = process.communicate(timeout=15)
+    assert "中文 OK" in stdout
+
+
+def test_terminate_process_stops_a_child_started_by_start_process(tmp_path):
+    process = start_process(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        cwd=tmp_path,
+    )
+    terminate_process(process, tree=True, grace_seconds=0.3)
+    assert process.poll() is not None

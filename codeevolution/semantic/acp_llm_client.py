@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shlex
 import threading
 import time
 from pathlib import Path
@@ -28,6 +27,7 @@ from ..acp_providers import (
     supported_providers_text,
 )
 from ..paths import data_dir
+from ..platform import split_command
 from .acp_client import ACPClient, ACPError, agent_text
 
 logger = logging.getLogger(__name__)
@@ -49,9 +49,12 @@ def resolve_acp_command(config: dict[str, Any]) -> list[str]:
     a locally installed adapter can be used; otherwise the provider preset is
     used and an unknown provider is rejected by name.
     """
-    raw = str(config.get("acp_command") or "").strip()
-    if raw:
-        argv = shlex.split(raw)
+    raw = config.get("acp_command") or ""
+    if str(raw).strip():
+        try:
+            argv = split_command(raw)
+        except ValueError as error:
+            raise ACPConfigError(f"ACP 命令无法解析：{error}") from error
         if not argv:
             raise ACPConfigError("ACP 命令不能为空")
         return argv

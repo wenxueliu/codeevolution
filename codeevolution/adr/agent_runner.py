@@ -9,10 +9,7 @@ Only stdout/stderr are captured here; the structured result is the agent's own
 
 from __future__ import annotations
 
-import os
-import shlex
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -24,6 +21,11 @@ from ..acp_providers import (
     DEFAULT_ACP_COMMANDS,
     normalize_provider,
     supported_providers_text,
+)
+from ..platform import (
+    split_command,
+    start_process,
+    terminate_process,
 )
 from ..semantic.acp_client import ACPClient, ACPError, ACPTimeoutError
 
@@ -92,9 +94,12 @@ def acp_agent_command(settings: dict[str, Any] | None = None) -> list[str]:
     the provider preset (claude / codex / opencode) is used.
     """
     settings = settings or {}
-    raw = str(settings.get("command") or "").strip()
-    if raw:
-        argv = shlex.split(raw)
+    raw = settings.get("command") or ""
+    if str(raw).strip():
+        try:
+            argv = split_command(raw)
+        except ValueError as error:
+            raise AgentRunnerError(f"ACP Agent 命令无法解析：{error}") from error
         if not argv:
             raise AgentRunnerError("ACP Agent 命令为空")
         return argv
@@ -139,10 +144,13 @@ def build_agent_argv(
     if runner not in RUNNERS:
         raise AgentRunnerError(f"不支持的回测 Agent: {runner}")
     if runner == "custom":
-        raw = str(settings.get("command") or "").strip()
-        if not raw:
+        raw = settings.get("command") or ""
+        if not str(raw).strip():
             raise AgentRunnerError("自定义 Agent 需要配置 command")
-        argv = shlex.split(raw)
+        try:
+            argv = split_command(raw)
+        except ValueError as error:
+            raise AgentRunnerError(f"自定义 Agent 命令无法解析：{error}") from error
     else:
         argv = list(PRESET_COMMANDS[runner])
     if not argv:
@@ -219,19 +227,9 @@ class AgentProcess:
         process = self._process
         if process is None or process.poll() is not None:
             return
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            return
-        deadline = time.monotonic() + KILL_GRACE_SECONDS
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                return
-            time.sleep(0.1)
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        # platform.terminate_process uses SIGTERM→SIGKILL on POSIX and
+        # `taskkill /T` on Windows, where os.killpg does not exist.
+        terminate_process(process, tree=True, grace_seconds=KILL_GRACE_SECONDS)
 
     def _append(self, chunk: str) -> None:
         if self._log_truncated:
@@ -307,16 +305,17 @@ class AgentProcess:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.log_path.write_text("", encoding="utf-8")
         try:
-            self._process = subprocess.Popen(
+            self._process = start_process(
                 self.argv,
-                cwd=str(self.cwd),
+                cwd=self.cwd,
                 env=self.env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
-                start_new_session=True,
             )
         except FileNotFoundError as error:
             raise AgentRunnerError(

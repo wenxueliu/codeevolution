@@ -20,7 +20,7 @@ from codeevolution.api import (
     test_llm_settings as probe_llm_settings,
 )
 from codeevolution.infrastructure.llm_config_store import LLMConfigStore
-from codeevolution.semantic.acp_client import agent_text
+from codeevolution.semantic.acp_client import ACPClient, agent_text
 from codeevolution.semantic.acp_llm_client import (
     ACPConfigError,
     ACPLLMClient,
@@ -343,3 +343,34 @@ def test_connection_probe_rejects_acp_auth_error_text(tmp_path, monkeypatch):
         probe_llm_settings()
     assert error.value.status_code == 502
     assert "CMD_API_KEY" in error.value.detail
+
+
+def test_acp_stdio_is_always_utf8(tmp_path, monkeypatch):
+    captured = {}
+
+    class FakeProcess:
+        stdin = stdout = stderr = None
+        pid = 1
+
+        def poll(self):
+            return 0
+
+    def fake_start(argv, **kwargs):
+        captured["argv"] = argv
+        captured.update(kwargs)
+        return FakeProcess()
+
+    monkeypatch.setattr(
+        "codeevolution.semantic.acp_client.start_process", fake_start
+    )
+    ACPClient(["agent", "acp"], cwd=str(tmp_path)).start()
+
+    assert captured["argv"] == ["agent", "acp"]
+    assert captured["text"] is True
+    assert captured["encoding"] == "utf-8"
+    assert captured["errors"] == "replace"
+
+
+def test_acp_command_accepts_gbk_bytes():
+    argv = resolve_acp_command({"acp_command": "工具 适配器".encode("gb18030")})
+    assert argv == ["工具", "适配器"]

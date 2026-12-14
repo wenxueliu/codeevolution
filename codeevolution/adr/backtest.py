@@ -18,7 +18,6 @@ import hashlib
 import json
 import logging
 import os
-import shlex
 import sys
 import threading
 import time
@@ -27,6 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from ..platform import join_command
 
 from . import agent_tools
 from .agent_runner import (
@@ -449,7 +450,7 @@ class BacktestService:
         if outcome.argv:
             self.store.update_backtest_run(
                 run_id,
-                command=" ".join(shlex.quote(item) for item in outcome.argv),
+                command=join_command(outcome.argv),
                 exit_code=outcome.exit_code,
                 duration_ms=max(outcome.duration_ms, _elapsed_ms(run)),
             )

@@ -67,6 +67,12 @@ prompt 的上下文污染），并发调用在该适配器上串行；空闲
 与连接测试走同一套配置；ACP 的进程复用降低了延迟，但单次 prompt 仍由 Agent 推理
 （通常慢于 HTTP 模型），批量解释可按需选择传输方式。
 
+跨平台（Windows）：命令解析统一走 `platform.split_command`（Windows 反斜杠与引号按
+CommandLineToArgvW，单引号兼容，GBK/GB18030 字节自动解码），展示/记录走
+`platform.join_command`；ACP 与回测 Agent 的 stdio 固定 UTF-8（不再跟随 Windows ANSI
+代码页）；终止进程树统一 `platform.terminate_process`（POSIX 进程组 SIGTERM→SIGKILL，
+Windows `taskkill /T`），业务代码里不再直接调用 `os.killpg`。
+
 ## 常用命令
 
 ```bash
