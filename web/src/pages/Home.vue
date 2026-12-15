@@ -2,13 +2,13 @@
   <div class="home">
     <div class="page-header">
       <div class="page-heading">
-        <h1>{{ t('代码仓') }}</h1>
-        <p>{{ t('每个服务是一个 Scope，可包含多个代码仓。') }}</p>
+        <h1>{{ t('服务') }}</h1>
+        <p>{{ t('每个服务可以包含多个代码仓。') }}</p>
       </div>
       <div class="header-actions">
         <a class="text-link" :href="readmeUrl" target="_blank" rel="noopener">{{ t('安装与使用文档') }}</a>
         <button class="primary" data-testid="add-repository" type="button" aria-controls="register-form" :aria-expanded="showRegister ? 'true' : 'false'" @click="toggleRegister">
-          {{ t('接入新服务') }}
+          {{ t('接入服务') }}
         </button>
       </div>
     </div>
@@ -55,14 +55,14 @@
     </form>
 
     <div v-if="loadError" class="inline-error" role="alert">
-      <strong>{{ t('代码仓加载失败') }}</strong>
+      <strong>{{ t('服务加载失败') }}</strong>
       <span>{{ loadError.message }}</span>
       <button class="secondary sm" type="button" @click="loadRepos">{{ t('重新加载') }}</button>
     </div>
-    <p v-else-if="loadingScopes && !scopes.length" class="loading-line" role="status">{{ t('正在加载代码仓') }}</p>
+    <p v-else-if="loadingScopes && !scopes.length" class="loading-line" role="status">{{ t('正在加载服务') }}</p>
 
     <div v-else-if="!scopes.length" class="empty-state">
-      <h2>{{ t('还没有代码仓') }}</h2>
+      <h2>{{ t('还没有服务') }}</h2>
       <ol class="steps">
         <li>
           <span class="step-title">{{ t('1 安装并初始化代码图谱') }}</span>
@@ -73,12 +73,12 @@
           <span class="step-hint">{{ t('在目标仓库根目录执行；之后每次分析会自行同步。') }}</span>
         </li>
         <li><span class="step-title">{{ t('2 添加代码仓') }}</span>
-          <span class="step-hint">{{ t('填写绝对路径；一个 Scope 可包含多个代码仓。') }}</span></li>
+          <span class="step-hint">{{ t('填写绝对路径；一个服务可包含多个代码仓。') }}</span></li>
         <li><span class="step-title">{{ t('3 运行分析') }}</span>
           <span class="step-hint">{{ t('发布快照后，在这里直接查看证据。') }}</span></li>
       </ol>
       <div class="empty-actions">
-        <button class="primary" type="button" @click="toggleRegister">{{ t('接入新服务') }}</button>
+        <button class="primary" type="button" @click="toggleRegister">{{ t('接入服务') }}</button>
         <a class="text-link" :href="readmeUrl" target="_blank" rel="noopener">{{ t('安装与使用文档') }}</a>
       </div>
     </div>
@@ -104,16 +104,15 @@
             <option value="name">{{ t('名称') }}</option>
           </select>
         </label>
-        <button class="secondary sm" type="button" data-testid="run-pending" :disabled="!pendingScopes.length || batchRunning" @click="runAllPending">
-          {{ batchRunning ? t('提交中...') : t('分析待分析（{count}）', { count: pendingScopes.length }) }}
+        <button class="secondary sm" type="button" data-testid="run-pending" :disabled="!pendingMembers.length || batchRunning" @click="runAllPending">
+          {{ batchRunning ? t('提交中...') : t('分析待分析（{count}）', { count: pendingMembers.length }) }}
         </button>
       </div>
-      <p class="sr-only">{{ t('每行是一个服务：包含代码仓、索引状态、最新快照与下一步操作。') }}</p>
+      <p class="sr-only">{{ t('每行是一个服务：包含代码仓、索引状态、快照与下一步操作。') }}</p>
       <div class="table-head" aria-hidden="true">
         <span>{{ t('服务') }}</span>
         <span>{{ t('代码仓') }}</span>
-        <span>{{ t('索引') }}</span>
-        <span>{{ t('最新快照') }}</span>
+        <span>{{ t('快照') }}</span>
         <span>{{ t('下一步') }}</span>
       </div>
 
@@ -123,65 +122,81 @@
       <section v-for="scope in visibleScopes" :key="scope.id" class="scope-row">
         <div class="cell cell-service">
           <h2><router-link class="repo-link" :to="scopeRoute(scope)" :aria-label="t('打开 {name}', { name: scope.name })">{{ scope.name }}</router-link></h2>
-          <p class="cell-sub">{{ t('{count} 个代码仓', { count: scope.repositories.length }) }}</p>
+          <p class="cell-sub">{{ countLabel(scope) }}</p>
         </div>
 
         <div class="cell cell-repos">
-          <ul v-if="scope.repositories.length" class="repo-chips">
-            <li v-for="member in scope.repositories" :key="member.id || member.path" class="repo-chip">
-              <span class="chip-dot" :class="`dot-${member.index_state || 'ready'}`" aria-hidden="true"></span>
-              <span class="chip-name" :title="member.path">{{ member.name }}</span>
-              <span class="chip-state">{{ stateText(member.index_state) }}</span>
-              <span class="chip-path">{{ member.path }}</span>
+          <ul v-if="scope.repositories.length" class="repo-list">
+            <li v-for="member in scope.repositories" :key="member.id || member.path" class="repo-item">
+              <div class="repo-main">
+                <span class="chip-dot" :class="`dot-${member.index_state || 'ready'}`" aria-hidden="true"></span>
+                <router-link
+                  v-if="member.snapshot"
+                  class="repo-name repo-name-link"
+                  :to="memberEvidence(member)"
+                  :aria-label="t('查看 {name} 的证据', { name: member.name })"
+                >{{ member.name }}</router-link>
+                <span v-else class="repo-name">{{ member.name }}</span>
+                <span class="repo-index" :class="`index-${member.index_state || 'ready'}`">{{ stateText(member.index_state) }}</span>
+                <span class="repo-state" :class="memberStateTone(member)">{{ memberStateText(member) }}</span>
+              </div>
+              <code class="repo-path">{{ member.path }}</code>
               <button class="chip-remove" type="button" :aria-label="t('从 {scope} 移除代码仓 {name}', { scope: scope.name, name: member.name })" @click="askRemoveMember(scope, member)">×</button>
             </li>
           </ul>
-          <p v-else class="cell-sub">{{ t('此 Scope 还没有代码仓') }}</p>
-        </div>
-
-        <div class="cell cell-index">
-          <span class="cell-label">{{ t('索引') }}</span>
-          <span class="metric" :class="indexTone(scope)">{{ indexText(scope) }}</span>
+          <p v-else class="cell-sub">{{ t('此服务还没有代码仓') }}</p>
         </div>
 
         <div class="cell cell-snapshot">
-          <span class="cell-label">{{ t('最新快照') }}</span>
-          <span class="metric" :class="snapshotTone(scope)">{{ snapshotText(scope) }}</span>
-          <small v-if="snapshotDetail(scope)" class="cell-sub">{{ snapshotDetail(scope) }}</small>
+          <span class="cell-label">{{ t('快照') }}</span>
+          <span class="metric" :class="scopeSummaryTone(scope)">{{ scopeSummaryText(scope) }}</span>
+          <small v-if="scopeSummaryDetail(scope)" class="cell-sub">{{ scopeSummaryDetail(scope) }}</small>
         </div>
 
         <div class="cell cell-actions">
           <span class="cell-label">{{ t('下一步') }}</span>
-          <router-link v-if="evidenceRoute(scope)" class="primary sm" :to="evidenceRoute(scope)" :aria-label="t('查看 {name} 的证据', { name: scope.name })">
-            {{ t('查看证据') }}
-          </router-link>
           <button
-            v-else
-            data-testid="run-analysis"
+            v-if="!scope.repositories.length"
             class="primary sm"
             type="button"
-            :disabled="!scope.repositories.length || runningScope[scope.id]"
-            :aria-label="t('运行 {name} 的分析', { name: scope.name })"
-            @click="runAnalysis(scope)"
-          >
-            {{ runningScope[scope.id] ? t('提交中...') : t('运行分析') }}
-          </button>
-          <button v-if="evidenceRoute(scope)" class="secondary sm" type="button" :aria-label="t('重新分析 {name}', { name: scope.name })" :disabled="runningScope[scope.id]" @click="runAnalysis(scope)">
-            {{ runningScope[scope.id] ? t('提交中...') : t('重新分析') }}
-          </button>
+            :aria-label="t('向 {name} 添加代码仓', { name: scope.name })"
+            @click="openAddMember(scope)"
+          >{{ t('添加代码仓') }}</button>
+          <span v-else-if="scopeRunning(scope)" class="metric metric-info">{{ t('分析中…') }}</span>
+          <template v-else-if="scopePendingMembers(scope).length">
+            <button
+              data-testid="run-analysis"
+              class="primary sm"
+              type="button"
+              :disabled="runningScope[scope.id]"
+              :aria-label="t('运行 {name} 待分析成员的分析', { name: scope.name })"
+              @click="runAnalysis(scope)"
+            >
+              {{ runningScope[scope.id] ? t('提交中...') : t('运行分析') }}
+            </button>
+            <span class="cell-sub">{{ t('{count} 个待分析', { count: scopePendingMembers(scope).length }) }}</span>
+          </template>
+          <template v-else>
+            <router-link class="primary sm" :to="evidenceRoute(scope)" :aria-label="t('查看 {name} 的证据', { name: scope.name })">
+              {{ t('查看证据') }}
+            </router-link>
+            <button class="secondary sm" type="button" :aria-label="t('重新分析 {name}', { name: scope.name })" :disabled="runningScope[scope.id]" @click="runAnalysis(scope)">
+              {{ runningScope[scope.id] ? t('提交中...') : t('重新分析') }}
+            </button>
+          </template>
           <button
             class="icon-button"
             type="button"
-            aria-haspopup="menu"
+            aria-haspopup="true"
             :aria-expanded="openMenu === scope.id ? 'true' : 'false'"
             :aria-controls="`scope-menu-${scope.id}`"
             :aria-label="t('{name} 的更多操作', { name: scope.name })"
             @click="toggleMenu(scope)"
           >⋯</button>
-          <div v-if="openMenu === scope.id" :id="`scope-menu-${scope.id}`" class="row-menu" role="menu">
-            <button type="button" role="menuitem" data-testid="add-member" @click="openAddMember(scope)">{{ t('添加代码仓') }}</button>
-            <button type="button" role="menuitem" class="menu-danger" @click="askRemoveScope(scope)">{{ t('移除 Scope') }}</button>
-          </div>
+        </div>
+        <div v-if="openMenu === scope.id" :id="`scope-menu-${scope.id}`" class="row-menu">
+          <button type="button" data-testid="add-member" @click="openAddMember(scope)">{{ t('添加代码仓') }}</button>
+          <button type="button" class="menu-danger" @click="askRemoveScope(scope)">{{ t('移除服务') }}</button>
         </div>
 
         <form v-if="addMemberForm[scope.id]" class="member-add" @submit.prevent="addMember(scope)">
@@ -316,9 +331,10 @@ export default {
       return sorted
     },
     pendingScopes() {
-      return this.scopes.filter(scope => scope.repositories.length
-        && !this.newestSnapshot(scope)
-        && !scope.repositories.some(member => member.run_state === 'running'))
+      return this.scopes.filter(scope => this.scopePendingMembers(scope).length && !this.scopeRunning(scope))
+    },
+    pendingMembers() {
+      return this.pendingScopes.flatMap(scope => this.scopePendingMembers(scope))
     },
   },
   async created() {
@@ -348,49 +364,87 @@ export default {
       if (state === 'unknown') return this.t('状态未知')
       return this.t('索引就绪')
     },
-    runStateText(state) {
-      if (state === 'running') return this.t('分析中…')
-      if (state === 'failed') return this.t('失败')
-      return ''
+    runStateOf(attempt) {
+      if (!attempt?.status) return 'idle'
+      if (attempt.status === 'pending') return 'queued'
+      if (attempt.status === 'running') return 'running'
+      if (attempt.status === 'failed') return 'failed'
+      if (attempt.status === 'cancelled') return 'cancelled'
+      if (attempt.status === 'interrupted') return 'interrupted'
+      return 'done'
     },
-    indexText(scope) {
-      const total = scope.repositories.length
-      const ready = scope.repositories.filter(member => member.index_state === 'ready').length
-      if (!total) return this.t('无代码仓')
-      if (ready === total) return this.t('{ready}/{total} 就绪', { ready, total })
-      return this.t('{count} 个未就绪', { count: total - ready })
+    scopeRunning(scope) {
+      return scope.repositories.some(member => member.run_state === 'running' || member.run_state === 'queued')
     },
-    indexTone(scope) {
-      const total = scope.repositories.length
-      const ready = scope.repositories.filter(member => member.index_state === 'ready').length
-      if (!total) return 'metric-muted'
-      return ready === total ? 'metric-ok' : 'metric-warn'
+    scopePendingMembers(scope) {
+      return scope.repositories.filter(member => {
+        if (member.run_state === 'running' || member.run_state === 'queued') return false
+        if (['failed', 'cancelled', 'interrupted'].includes(member.run_state)) return true
+        return !member.snapshot
+      })
+    },
+    memberStateText(member) {
+      if (member.run_state === 'queued') return this.t('排队中')
+      if (member.run_state === 'running') return this.t('分析中…')
+      if (member.run_state === 'failed') return this.t('失败')
+      if (member.run_state === 'cancelled') return this.t('已取消')
+      if (member.run_state === 'interrupted') return this.t('已中断')
+      if (!member.snapshot) return this.t('尚未分析')
+      const age = this.formatAge(member.snapshot.captured_at)
+      return this.t('快照 {age}', { age })
+    },
+    memberStateTone(member) {
+      if (member.run_state === 'queued' || member.run_state === 'running') return 'metric-info'
+      if (member.run_state === 'failed') return 'metric-danger'
+      if (member.run_state === 'cancelled' || member.run_state === 'interrupted') return 'metric-warn'
+      if (!member.snapshot) return 'metric-muted'
+      if (member.snapshot.completeness === 'incomplete' || member.snapshot.dirty) return 'metric-warn'
+      return 'metric-ok'
+    },
+    memberFlags(member) {
+      if (!member.snapshot) return ''
+      const flags = []
+      if (member.snapshot.completeness === 'incomplete') flags.push(this.t('不完整'))
+      if (member.snapshot.dirty) flags.push(this.t('有未提交改动'))
+      return flags.join(' · ')
+    },
+    memberEvidence(member) {
+      if (!member.snapshot) return null
+      return { name: 'knowledge', params: { repoName: member.name }, query: { snapshot_id: member.snapshot.id } }
     },
     newestSnapshot(scope) {
       const items = scope.repositories.filter(member => member.snapshot)
       if (!items.length) return null
-      return items.sort((a, b) => String(b.snapshot.captured_at).localeCompare(String(a.snapshot.captured_at)))[0]
+      return items.slice().sort((a, b) => String(b.snapshot.captured_at).localeCompare(String(a.snapshot.captured_at)))[0]
     },
-    snapshotText(scope) {
-      if (scope.repositories.some(member => member.run_state === 'running')) return this.t('分析中…')
-      if (scope.repositories.some(member => member.run_state === 'failed')) return this.t('分析失败')
+    scopeSummaryText(scope) {
+      const total = scope.repositories.length
+      if (!total) return this.t('无代码仓')
+      const done = scope.repositories.filter(member => member.snapshot).length
+      if (!done) return this.t('尚无快照')
+      return this.t('{done}/{total} 仓有快照', { done, total })
+    },
+    scopeSummaryDetail(scope) {
+      const parts = []
+      const failed = scope.repositories.filter(member => member.run_state === 'failed').length
       const newest = this.newestSnapshot(scope)
-      if (!newest) return this.t('尚未分析')
-      return this.formatAge(newest.snapshot.captured_at)
+      if (newest) {
+        const flags = this.memberFlags(newest)
+        parts.push(this.t('最新 {age}', { age: this.formatAge(newest.snapshot.captured_at) }) + (flags ? ` · ${flags}` : ''))
+      }
+      if (failed) parts.push(this.t('{count} 个失败', { count: failed }))
+      return parts.join(' · ')
     },
-    snapshotTone(scope) {
-      if (scope.repositories.some(member => member.run_state === 'running')) return 'metric-info'
+    scopeSummaryTone(scope) {
+      const total = scope.repositories.length
+      if (!total) return 'metric-muted'
       if (scope.repositories.some(member => member.run_state === 'failed')) return 'metric-danger'
-      if (!this.newestSnapshot(scope)) return 'metric-muted'
-      return 'metric-ok'
-    },
-    snapshotDetail(scope) {
-      const newest = this.newestSnapshot(scope)
-      if (!newest) return ''
-      const flags = []
-      if (newest.snapshot.completeness === 'incomplete') flags.push(this.t('不完整'))
-      if (newest.snapshot.dirty) flags.push(this.t('有未提交改动'))
-      return flags.join(' · ')
+      const done = scope.repositories.filter(member => member.snapshot).length
+      if (!done) return 'metric-muted'
+      if (done < total) return 'metric-warn'
+      return scope.repositories.some(member => member.snapshot.completeness === 'incomplete' || member.snapshot.dirty)
+        ? 'metric-warn'
+        : 'metric-ok'
     },
     formatAge(value) {
       const then = new Date(value).getTime()
@@ -406,13 +460,16 @@ export default {
         return this.t('快照已发布')
       }
     },
+    countLabel(scope) {
+      const count = scope.repositories.length
+      return count === 1 ? this.t('1 个代码仓') : this.t('{count} 个代码仓', { count })
+    },
     scopeRoute(scope) {
       return { name: 'snapshots', query: { scope: scope.id } }
     },
     evidenceRoute(scope) {
       const newest = this.newestSnapshot(scope)
-      if (!newest) return null
-      return { name: 'knowledge', params: { repoName: newest.name }, query: { snapshot_id: newest.snapshot.id } }
+      return newest ? this.memberEvidence(newest) : null
     },
     showToast(message, undo = false) {
       this.toast = { message, undo }
@@ -435,9 +492,12 @@ export default {
       this.openMenu = this.openMenu === scope.id ? null : scope.id
     },
     needsAttention(scope) {
-      if (scope.repositories.some(member => member.run_state === 'failed')) return true
-      if (this.indexTone(scope) !== 'metric-ok') return true
-      return !this.evidenceRoute(scope)
+      if (!scope.repositories.length) return true
+      if (scope.repositories.some(member => ['failed', 'cancelled', 'interrupted'].includes(member.run_state))) return true
+      if (scope.repositories.some(member => member.index_state !== 'ready')) return true
+      return scope.repositories.some(member => !member.snapshot
+        || member.snapshot.completeness === 'incomplete'
+        || member.snapshot.dirty)
     },
     resetFilters() {
       this.query = ''
@@ -487,12 +547,6 @@ export default {
       } finally {
         this.loadingScopes = false
       }
-    },
-    runStateOf(attempt) {
-      if (!attempt?.status) return 'idle'
-      if (attempt.status === 'pending' || attempt.status === 'running') return 'running'
-      if (['failed', 'interrupted', 'cancelled'].includes(attempt.status)) return 'failed'
-      return 'done'
     },
     async preflight() {
       const path = (this.newRepo.path || '').trim()
@@ -592,7 +646,7 @@ export default {
       }
     },
     async runAllPending() {
-      const memberIds = this.pendingScopes.flatMap(scope => scope.repositories.map(member => member.id)).filter(Boolean)
+      const memberIds = this.pendingMembers.map(member => member.id).filter(Boolean)
       if (!memberIds.length || this.batchRunning) return
       this.batchRunning = true
       try {
@@ -614,7 +668,9 @@ export default {
       this.runningScope[scope.id] = true
       this.openMenu = null
       try {
-        const memberIds = scope.repositories.map(member => member.id).filter(Boolean)
+        const pending = this.scopePendingMembers(scope)
+        const pool = pending.length ? pending : scope.repositories
+        const memberIds = pool.map(member => member.id).filter(Boolean)
         const response = await this.$api.request('/api/analysis-runs', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ member_ids: memberIds }),
@@ -638,7 +694,7 @@ export default {
         title: this.t('移除 Scope「{name}」？', { name: scope.name }),
         body: count
           ? this.t('将移除 {count} 个代码仓注册；不会删除代码、索引或已发布的快照。', { count })
-          : this.t('这是一个空的 Scope；不会删除代码或已发布的快照。'),
+          : this.t('这是一个空的服务；不会删除代码或已发布的快照。'),
         confirmLabel: this.t('移除'),
       })
     },
@@ -755,7 +811,7 @@ export default {
 .page-heading h1 { font-size: 24px; margin: 0 0 4px; color: var(--ink); }
 .page-heading p { margin: 0; color: var(--muted); font-size: 13px; }
 .header-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.text-link { color: var(--red-text); font-size: 13px; text-underline-offset: 3px; }
+.text-link { color: var(--red-text); font-size: 13px; text-underline-offset: 3px; display: inline-block; padding: 6px 0; }
 .primary, .secondary, .danger-text, .danger-fill, .sm { font: inherit; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .primary { border: 0; padding: 9px 14px; background: var(--red-fill); color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
 .primary:hover { background: #b81f3b; }
@@ -793,16 +849,16 @@ export default {
 .cmd-row code { background: #f4f5f7; border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; font-size: 12px; color: #232a36; }
 .empty-actions { display: flex; align-items: center; gap: 14px; margin-top: 20px; flex-wrap: wrap; }
 
-.scope-table { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: visible; }
+.scope-table { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .table-head, .scope-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.1fr) minmax(240px, 1.6fr) 120px minmax(170px, 1fr) minmax(220px, auto);
+  grid-template-columns: minmax(160px, 1fr) minmax(260px, 1.9fr) minmax(150px, 1fr) minmax(210px, auto);
   gap: 16px;
-  align-items: center;
+  align-items: start;
   padding: 14px 18px;
 }
-.table-head { color: var(--muted); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; border-bottom: 1px solid var(--line); }
-.scope-row { border-bottom: 1px solid var(--line); position: relative; }
+.table-head { color: var(--muted); font-size: 11px; letter-spacing: .04em; border-bottom: 1px solid var(--line); }
+.scope-row { border-bottom: 1px solid var(--line); }
 .scope-row:last-child { border-bottom: 0; }
 .cell { min-width: 0; }
 .cell-label { display: none; }
@@ -810,16 +866,26 @@ export default {
 .repo-link { color: var(--ink); text-decoration: none; display: inline-block; padding: 3px 0; }
 .repo-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cell-sub { display: block; margin: 2px 0 0; color: var(--muted); font-size: 12px; }
-.repo-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.repo-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: #fbfbfd; max-width: 100%; }
+
+.repo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.repo-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; }
+.repo-main { grid-column: 1; grid-row: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.repo-path { grid-column: 1 / -1; grid-row: 2; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.chip-remove { grid-column: 2; grid-row: 1; }
+.repo-name { font-size: 13px; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.repo-name-link { color: var(--red-text); text-decoration: none; }
+.repo-name-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.repo-index { font-size: 11px; white-space: nowrap; color: var(--muted); }
+.index-ready { color: #1b6240; }
+.index-no_index { color: #7a4a00; }
+.index-missing, .index-not_git, .index-unknown { color: #8d2437; }
+.repo-state { font-size: 11px; font-weight: 500; white-space: nowrap; }
 .chip-dot { width: 7px; height: 7px; border-radius: 50%; background: #2f9e6a; flex: 0 0 auto; }
 .dot-no_index { background: #c98a00; }
 .dot-missing, .dot-not_git, .dot-unknown { background: #c8324d; }
-.chip-name { font-size: 12px; color: var(--ink); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
-.chip-remove { border: 0; background: none; color: var(--red-text); font-size: 14px; line-height: 1; width: 20px; height: 20px; border-radius: 4px; cursor: pointer; }
+.chip-remove { border: 0; background: none; color: var(--red-text); font-size: 14px; line-height: 1; width: 24px; height: 24px; border-radius: 4px; cursor: pointer; }
 .chip-remove:hover { background: #fdecef; }
-.chip-path { display: none; }
+
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line); }
 .search-field { flex: 1 1 220px; }
 .search-field input { width: 100%; border: 1px solid #cfd3da; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 13px; }
@@ -832,11 +898,11 @@ export default {
 .metric-danger { color: #a11132; }
 .metric-info { color: #2b3f8f; }
 .metric-muted { color: var(--muted); }
-.cell-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; position: relative; }
+.cell-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .icon-button { border: 1px solid var(--line); background: #fff; color: #333a46; border-radius: 6px; width: 32px; height: 32px; font-size: 16px; line-height: 1; cursor: pointer; }
 .icon-button:hover { background: #f5f6f8; }
-.row-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 168px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 24px rgba(16, 20, 30, 0.14); padding: 4px; display: grid; }
-.row-menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 13px; color: #333a46; cursor: pointer; }
+.row-menu { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px dashed var(--line); margin-top: 2px; }
+.row-menu button { border: 1px solid var(--line); background: #fff; text-align: left; padding: 6px 10px; border-radius: 6px; font: inherit; font-size: 12px; color: #333a46; cursor: pointer; }
 .row-menu button:hover { background: #f4f5f7; }
 .row-menu .menu-danger { color: var(--red-text); }
 .member-add { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
@@ -861,17 +927,14 @@ export default {
   .cell-actions button, .cell-actions .primary { min-height: 44px; }
   .icon-button { width: 44px; height: 44px; }
   .chip-remove { width: 44px; height: 44px; font-size: 18px; }
-  .cell-index::before { content: attr(data-label); }
+  .repo-path { font-size: 11px; }
+  .repo-index, .repo-state { font-size: 12px; }
 }
 @media (max-width: 720px) {
   .page-header { flex-direction: column; align-items: stretch; gap: 12px; }
   .header-actions { justify-content: space-between; }
   .header-actions .primary { min-height: 44px; }
-  .chip-name { max-width: none; }
-  .repo-chip { width: 100%; flex-wrap: wrap; row-gap: 2px; border-radius: 10px; }
-  .chip-remove { order: 3; }
-  .chip-dot, .chip-name, .chip-state { order: 1; }
-  .chip-path { order: 4; display: block; flex-basis: 100%; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+
 }
 @media (prefers-reduced-motion: no-preference) {
   .primary, .secondary, .repo-link, .icon-button { transition: background-color 0.15s ease, color 0.15s ease; }

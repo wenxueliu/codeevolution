@@ -408,7 +408,7 @@ describe('repository and knowledge pages', () => {
     await wrapper.findAll('.dialog button')[1].trigger('click')
     await flushPromises()
     expect(api.delete).toHaveBeenCalledWith('/api/scopes/scope-mall')
-    expect(wrapper.text()).toContain('还没有代码仓')
+    expect(wrapper.text()).toContain('还没有服务')
   })
 
   it('renders the repository intake page fully in English', async () => {
@@ -442,15 +442,15 @@ describe('repository and knowledge pages', () => {
     expect(wrapper.vm.$router.push).not.toHaveBeenCalled()
   })
 
-  it('disables analysis for a scope without repositories', async () => {
-    const { wrapper, api } = mountPage(Home, {
+  it('offers adding a repository as the next step for a service without repositories', async () => {
+    const { wrapper } = mountPage(Home, {
       '/api/scopes': { scopes: [{ id: 'scope-empty', name: 'empty' }] },
       '/api/scopes/scope-empty/members': { members: [] },
     })
     await flushPromises()
-    const button = wrapper.find('[data-testid="run-analysis"]')
-    expect(button.attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('此 Scope 还没有代码仓')
+    expect(wrapper.find('[data-testid="run-analysis"]').exists()).toBe(false)
+    expect(wrapper.find('.cell-actions .primary').text()).toBe('添加代码仓')
+    expect(wrapper.text()).toContain('此服务还没有代码仓')
   })
 
   it('marks a member without a code graph instead of claiming the index is ready', async () => {
@@ -459,7 +459,7 @@ describe('repository and knowledge pages', () => {
       '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall', index_state: 'no_index' }] },
     })
     await flushPromises()
-    expect(wrapper.find('.chip-state').text()).toBe('未初始化索引')
+    expect(wrapper.find('.repo-index').text()).toBe('未初始化索引')
     expect(wrapper.find('.chip-dot').classes()).toContain('dot-no_index')
   })
 
@@ -1048,7 +1048,7 @@ describe('repository and knowledge pages', () => {
   it('renders repository and knowledge empty variants', async () => {
     const { wrapper: home } = mountPage(Home, { '/api/scopes': { scopes: [{ id: 'scope-empty', name: 'empty' }] }, '/api/scopes/scope-empty/members': { members: [] } })
     await flushPromises()
-    expect(home.text()).toContain('此 Scope 还没有代码仓')
+    expect(home.text()).toContain('此服务还没有代码仓')
 
     const { wrapper: knowledge } = mountPage(Knowledge, { '/api/knowledge': null }, { repoName: 'empty' })
     await flushPromises()
