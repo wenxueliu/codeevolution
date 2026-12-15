@@ -463,6 +463,60 @@ describe('repository and knowledge pages', () => {
     expect(wrapper.find('.chip-dot').classes()).toContain('dot-no_index')
   })
 
+  it('adds a repository to an existing scope from the picker without retyping the name', async () => {
+    const { wrapper, api } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
+      '/api/scopes/scope-mall/members': { members: [] },
+      '/api/repository-members/preflight': { path: '/workspace/mall-admin-web', state: 'ready', ok: true },
+    })
+    await flushPromises()
+    await wrapper.find('[data-testid="add-repository"]').trigger('click')
+    await wrapper.find('[data-testid="repository-scope"]').setValue('scope-mall')
+    expect(wrapper.find('[data-testid="repository-name"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="repository-path"]').setValue('/workspace/mall-admin-web')
+    await wrapper.find('[data-testid="repository-path"]').trigger('blur')
+    await flushPromises()
+    await wrapper.find('[data-testid="register-form"]').trigger('submit')
+    await flushPromises()
+    expect(api.request).not.toHaveBeenCalledWith('/api/scopes', expect.anything())
+    expect(api.request).toHaveBeenCalledWith('/api/scopes/scope-mall/members', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ display_name: 'mall-admin-web', registered_path: '/workspace/mall-admin-web' }),
+    }))
+  })
+
+  it('filters services by search text and runs every pending member at once', async () => {
+    const { wrapper, api } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }, { id: 'scope-orders', name: 'orders' }] },
+      '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall', snapshot: null }] },
+      '/api/scopes/scope-orders/members': { members: [{ id: 'member-orders', display_name: 'orders', registered_path: '/workspace/orders', snapshot: { id: 'snap-1', captured_at: '2026-12-01T00:00:00+00:00' } }] },
+      '/api/analysis-runs': { run: { id: 'run-batch' } },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.scope-row')).toHaveLength(2)
+    await wrapper.find('[data-testid="scope-search"]').setValue('orders')
+    expect(wrapper.findAll('.scope-row')).toHaveLength(1)
+    expect(wrapper.find('.scope-row h2').text()).toBe('orders')
+    await wrapper.find('[data-testid="scope-search"]').setValue('')
+    await wrapper.find('[data-testid="run-pending"]').trigger('click')
+    await flushPromises()
+    expect(api.request).toHaveBeenCalledWith('/api/analysis-runs', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ member_ids: ['member-mall'] }),
+    }))
+  })
+
+  it('warns when a new scope name collides with an existing service', async () => {
+    const { wrapper } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
+      '/api/scopes/scope-mall/members': { members: [] },
+    })
+    await flushPromises()
+    await wrapper.find('[data-testid="add-repository"]').trigger('click')
+    await wrapper.find('[data-testid="repository-name"]').setValue('mall')
+    expect(wrapper.text()).toContain('已存在，会添加到该服务')
+  })
+
   it('registers a repository from the empty-state workflow', async () => {
     const { wrapper, api } = mountPage(Home, {
       '/api/scopes': { scopes: [] },

@@ -16,7 +16,14 @@
     <form v-if="showRegister" id="register-form" data-testid="register-form" class="register-form" @submit.prevent="registerRepo">
       <div class="form-fields">
         <label class="field">
-          <span class="field-label">{{ t('Scope 名称') }}</span>
+          <span class="field-label">{{ t('目标服务') }}</span>
+          <select data-testid="repository-scope" v-model="registerTarget">
+            <option value="__new__">{{ t('新建服务') }}</option>
+            <option v-for="scope in scopes" :key="scope.id" :value="scope.id">{{ scope.name }}</option>
+          </select>
+        </label>
+        <label v-if="registerTarget === '__new__'" class="field">
+          <span class="field-label">{{ t('新服务名称') }}</span>
           <input data-testid="repository-name" v-model.trim="newRepo.name" required :placeholder="t('例如：mall')" />
         </label>
         <label class="field">
@@ -40,6 +47,7 @@
         </div>
       </div>
       <p id="path-hint" class="form-note">{{ t('注册只保存路径，不会修改代码仓。分析时会自动初始化并同步 CodeGraph。') }}</p>
+      <p v-if="nameCollision" class="field-hint" role="status">{{ t('“{name}”已存在，会添加到该服务；如需新服务请换个名字。', { name: newRepo.name }) }}</p>
       <p v-if="pathError" class="field-error" role="alert">{{ pathError }}</p>
       <p v-else-if="pathCheck && pathCheck.state === 'no_index'" class="field-hint">
         {{ t('Git 仓库已识别；分析时会在该仓库初始化 CodeGraph。') }}
@@ -76,6 +84,30 @@
     </div>
 
     <div v-else class="scope-table">
+      <div class="toolbar" role="search">
+        <label class="search-field">
+          <span class="sr-only">{{ t('搜索服务或代码仓') }}</span>
+          <input v-model.trim="query" type="search" data-testid="scope-search" :placeholder="t('搜索服务或代码仓')" />
+        </label>
+        <label class="toolbar-field">
+          <span class="sr-only">{{ t('按状态筛选') }}</span>
+          <select v-model="filter" data-testid="scope-filter">
+            <option value="all">{{ t('全部') }}</option>
+            <option value="attention">{{ t('需要关注') }}</option>
+            <option value="ready">{{ t('已有证据') }}</option>
+          </select>
+        </label>
+        <label class="toolbar-field">
+          <span class="sr-only">{{ t('排序') }}</span>
+          <select v-model="sort" data-testid="scope-sort">
+            <option value="recent">{{ t('最近分析优先') }}</option>
+            <option value="name">{{ t('名称') }}</option>
+          </select>
+        </label>
+        <button class="secondary sm" type="button" data-testid="run-pending" :disabled="!pendingScopes.length || batchRunning" @click="runAllPending">
+          {{ batchRunning ? t('提交中...') : t('分析待分析（{count}）', { count: pendingScopes.length }) }}
+        </button>
+      </div>
       <p class="sr-only">{{ t('每行是一个服务：包含代码仓、索引状态、最新快照与下一步操作。') }}</p>
       <div class="table-head" aria-hidden="true">
         <span>{{ t('服务') }}</span>
@@ -85,7 +117,10 @@
         <span>{{ t('下一步') }}</span>
       </div>
 
-      <section v-for="scope in scopes" :key="scope.id" class="scope-row">
+      <p v-if="!visibleScopes.length" class="cell-sub filter-empty">{{ t('没有匹配的服务') }}
+        <button class="link-button" type="button" @click="resetFilters">{{ t('清除筛选') }}</button>
+      </p>
+      <section v-for="scope in visibleScopes" :key="scope.id" class="scope-row">
         <div class="cell cell-service">
           <h2><router-link class="repo-link" :to="scopeRoute(scope)" :aria-label="t('打开 {name}', { name: scope.name })">{{ scope.name }}</router-link></h2>
           <p class="cell-sub">{{ t('{count} 个代码仓', { count: scope.repositories.length }) }}</p>
@@ -97,6 +132,7 @@
               <span class="chip-dot" :class="`dot-${member.index_state || 'ready'}`" aria-hidden="true"></span>
               <span class="chip-name" :title="member.path">{{ member.name }}</span>
               <span class="chip-state">{{ stateText(member.index_state) }}</span>
+              <span class="chip-path">{{ member.path }}</span>
               <button class="chip-remove" type="button" :aria-label="t('从 {scope} 移除代码仓 {name}', { scope: scope.name, name: member.name })" @click="askRemoveMember(scope, member)">×</button>
             </li>
           </ul>
@@ -212,7 +248,12 @@ export default {
       showRegister: false,
       registering: false,
       newRepo: { name: '', path: '' },
+      registerTarget: '__new__',
       pathCheck: null,
+      query: '',
+      filter: 'all',
+      sort: 'recent',
+      batchRunning: false,
       addMemberForm: {},
       addMemberPath: {},
       addingMember: {},
@@ -238,10 +279,46 @@ export default {
     },
     canSubmit() {
       const path = (this.newRepo.path || '').trim()
-      return Boolean(this.newRepo.name && path)
+      const named = this.registerTarget !== '__new__' || Boolean(this.newRepo.name)
+      return named && Boolean(path)
         && this.pathCheck?.path === path
         && this.pathCheck?.state !== 'missing'
         && this.pathCheck?.state !== 'not_git'
+    },
+    nameCollision() {
+      if (this.registerTarget !== '__new__' || !this.newRepo.name) return false
+      return this.scopes.some(scope => scope.name === this.newRepo.name)
+    },
+    visibleScopes() {
+      const query = this.query.toLowerCase()
+      const matched = this.scopes.filter(scope => {
+        if (query) {
+          const haystack = [scope.name, ...scope.repositories.map(member => `${member.name} ${member.path}`)]
+            .join(' ')
+            .toLowerCase()
+          if (!haystack.includes(query)) return false
+        }
+        if (this.filter === 'attention') return this.needsAttention(scope)
+        if (this.filter === 'ready') return Boolean(this.evidenceRoute(scope))
+        return true
+      })
+      const sorted = [...matched]
+      if (this.sort === 'name') {
+        sorted.sort((a, b) => a.name.localeCompare(b.name))
+      } else {
+        sorted.sort((a, b) => {
+          const av = this.newestSnapshot(a)?.snapshot.captured_at || ''
+          const bv = this.newestSnapshot(b)?.snapshot.captured_at || ''
+          if (av === bv) return a.name.localeCompare(b.name)
+          return bv.localeCompare(av)
+        })
+      }
+      return sorted
+    },
+    pendingScopes() {
+      return this.scopes.filter(scope => scope.repositories.length
+        && !this.newestSnapshot(scope)
+        && !scope.repositories.some(member => member.run_state === 'running'))
     },
   },
   async created() {
@@ -357,10 +434,23 @@ export default {
     toggleMenu(scope) {
       this.openMenu = this.openMenu === scope.id ? null : scope.id
     },
+    needsAttention(scope) {
+      if (scope.repositories.some(member => member.run_state === 'failed')) return true
+      if (this.indexTone(scope) !== 'metric-ok') return true
+      return !this.evidenceRoute(scope)
+    },
+    resetFilters() {
+      this.query = ''
+      this.filter = 'all'
+      this.sort = 'recent'
+    },
     toggleRegister() {
       this.showRegister = !this.showRegister
       if (!this.showRegister) this.pathCheck = null
-      if (this.showRegister) this.$nextTick(() => this.$el.querySelector('[data-testid="repository-name"]')?.focus())
+      if (this.showRegister) {
+        this.registerTarget = '__new__'
+        this.$nextTick(() => this.$el.querySelector('[data-testid="repository-name"], [data-testid="repository-scope"]')?.focus())
+      }
     },
     cancelRegister() {
       this.showRegister = false
@@ -418,15 +508,21 @@ export default {
       this.registering = true
       const created = { scopeId: null }
       try {
-        const data = await this.$api.get('/api/scopes')
-        let scope = (data.scopes || []).find(item => item.name === this.newRepo.name)
-        if (!scope) {
-          const response = await this.$api.request('/api/scopes', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: this.newRepo.name }),
-          })
-          scope = response.scope || response
-          created.scopeId = scope.id
+        let scope
+        if (this.registerTarget !== '__new__') {
+          scope = this.scopes.find(item => item.id === this.registerTarget)
+          if (!scope) throw Object.assign(new Error('scope not found'), { status: 404 })
+        } else {
+          const data = await this.$api.get('/api/scopes')
+          scope = (data.scopes || []).find(item => item.name === this.newRepo.name)
+          if (!scope) {
+            const response = await this.$api.request('/api/scopes', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: this.newRepo.name }),
+            })
+            scope = response.scope || response
+            created.scopeId = scope.id
+          }
         }
         await this.$api.request(`/api/scopes/${encodeURIComponent(scope.id)}/members`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -435,8 +531,9 @@ export default {
             registered_path: this.newRepo.path,
           }),
         })
-        const name = this.newRepo.name
+        const name = scope.name
         this.newRepo = { name: '', path: '' }
+        this.registerTarget = '__new__'
         this.showRegister = false
         this.pathCheck = null
         await this.loadRepos()
@@ -492,6 +589,25 @@ export default {
         this.showToast(this.friendlyError(error, this.t('添加代码仓失败')))
       } finally {
         delete this.addingMember[scope.id]
+      }
+    },
+    async runAllPending() {
+      const memberIds = this.pendingScopes.flatMap(scope => scope.repositories.map(member => member.id)).filter(Boolean)
+      if (!memberIds.length || this.batchRunning) return
+      this.batchRunning = true
+      try {
+        const response = await this.$api.request('/api/analysis-runs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_ids: memberIds }),
+        })
+        const run = response.run || response
+        if (run?.id) window.sessionStorage?.setItem('codeevolution:last-analysis-run-id', run.id)
+        await this.loadRepos()
+        this.showToast(this.t('已提交 {count} 个成员的分析', { count: memberIds.length }))
+      } catch (error) {
+        this.showToast(this.friendlyError(error, this.t('运行分析失败')))
+      } finally {
+        this.batchRunning = false
       }
     },
     async runAnalysis(scope) {
@@ -652,11 +768,13 @@ export default {
 .sm { padding: 6px 11px; font-size: 12px; }
 
 .register-form { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
-.form-fields { display: grid; grid-template-columns: 220px minmax(260px, 1fr); gap: 12px 16px; align-items: end; }
+.form-fields { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
+.form-fields .field { flex: 1 1 200px; }
+.form-fields .field:has(input[data-testid="repository-path"]) { flex: 2 1 300px; }
 .field { display: grid; gap: 6px; }
 .field-label { color: var(--muted); font-size: 12px; }
-.field input { border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; font: inherit; }
-.form-actions { display: flex; gap: 8px; grid-column: 1 / -1; justify-content: flex-end; }
+.field input, .field select { border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; font: inherit; background: #fff; }
+.form-actions { display: flex; gap: 8px; flex-basis: 100%; justify-content: flex-end; }
 .form-note { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
 .field-error { margin: 8px 0 0; color: #8d2437; font-size: 12px; }
 .field-hint { margin: 8px 0 0; color: #7a4a00; font-size: 12px; }
@@ -701,6 +819,13 @@ export default {
 .chip-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .chip-remove { border: 0; background: none; color: var(--red-text); font-size: 14px; line-height: 1; width: 20px; height: 20px; border-radius: 4px; cursor: pointer; }
 .chip-remove:hover { background: #fdecef; }
+.chip-path { display: none; }
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.search-field { flex: 1 1 220px; }
+.search-field input { width: 100%; border: 1px solid #cfd3da; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 13px; }
+.toolbar-field select { border: 1px solid #cfd3da; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 13px; background: #fff; }
+.filter-empty { padding: 16px 18px; }
+.link-button { border: 0; background: none; color: var(--red-text); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; }
 .metric { font-size: 12px; font-weight: 500; }
 .metric-ok { color: #1b6240; }
 .metric-warn { color: #7a4a00; }
@@ -736,7 +861,6 @@ export default {
   .cell-actions button, .cell-actions .primary { min-height: 44px; }
   .icon-button { width: 44px; height: 44px; }
   .chip-remove { width: 44px; height: 44px; font-size: 18px; }
-  .form-fields { grid-template-columns: 1fr; }
   .cell-index::before { content: attr(data-label); }
 }
 @media (max-width: 720px) {
@@ -744,7 +868,10 @@ export default {
   .header-actions { justify-content: space-between; }
   .header-actions .primary { min-height: 44px; }
   .chip-name { max-width: none; }
-  .repo-chip { width: 100%; }
+  .repo-chip { width: 100%; flex-wrap: wrap; row-gap: 2px; border-radius: 10px; }
+  .chip-remove { order: 3; }
+  .chip-dot, .chip-name, .chip-state { order: 1; }
+  .chip-path { order: 4; display: block; flex-basis: 100%; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .primary, .secondary, .repo-link, .icon-button { transition: background-color 0.15s ease, color 0.15s ease; }
