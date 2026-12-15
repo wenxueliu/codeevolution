@@ -72,7 +72,11 @@ CodeEvolution 三大子系统：
 prompt 的上下文污染），并发调用在该适配器上串行；空闲
 `CODEEVOLUTION_ACP_IDLE_TIMEOUT`（默认 300s，页面可配「空闲关闭」）后自动关闭，
 服务关闭时统一 `close_shared_llm_clients()`。因此批量代码解释不会为每个接口
-重启 `npx`/`claude`，只有进程崩溃或配置变化才会重新拉起。
+重启 `npx`/`claude`，只有进程崩溃或配置变化才会重新拉起。每个 prompt 结束后
+优先按 `initialize` 返回的 `agentCapabilities.sessionCapabilities.close` 能力
+调用 `session/close` 释放当前 session（`-32002` 视为已关闭，不删除磁盘历史）；
+适配器不支持该能力时，进程在累计 10 个 session 后整体回收；`session/close`
+失败时立即回收进程，下一次调用再重新 `initialize`。
 
 首次使用某个适配器时 `npx` 需要下载它（实测 Claude 适配器约 2 分钟）；`initialize`
 使用 `acp_timeout_seconds`（默认 300s）作为超时。不要中途杀掉安装进程，否则 npx

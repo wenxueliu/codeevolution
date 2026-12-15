@@ -36,6 +36,10 @@ ACP_PERMISSION_POLICIES = ("deny", "allow_once", "deny_edit")
 DEFAULT_PERMISSION_POLICY = "deny"
 DEFAULT_TIMEOUT_SECONDS = 300
 DEFAULT_IDLE_TIMEOUT_SECONDS = 300
+# Fallback for agents that do not implement session/close: recycle the whole
+# adapter process after this many prompts so abandoned sessions stay bounded.
+MAX_SESSIONS_PER_PROCESS = 10
+SESSION_CLOSE_TIMEOUT_SECONDS = 30
 
 
 class ACPConfigError(RuntimeError):
@@ -132,6 +136,7 @@ class ACPLLMClient:
         self._last_used = 0.0
         self._closed = False
         self._sessions = 0
+        self._sessions_on_process = 0
 
     @property
     def connected(self) -> bool:
@@ -169,11 +174,13 @@ class ACPLLMClient:
             client.close()
             raise
         self._client = client
+        self._sessions_on_process = 0
         return client
 
     def _drop_connection(self) -> None:
         client = self._client
         self._client = None
+        self._sessions_on_process = 0
         if client is not None:
             client.close()
 
@@ -214,6 +221,36 @@ class ACPLLMClient:
         if client is not None:
             client.close()
 
+    def _release_session(self, client: ACPClient) -> None:
+        """Close the finished session, or recycle the process as a fallback.
+
+        Agents that advertise ``sessionCapabilities.close`` get one
+        ``session/close`` per prompt, so the process and its initialize
+        handshake stay warm without keeping abandoned sessions alive.  Agents
+        without that capability leave sessions until the process exits, so the
+        process is recycled after a bounded number of sessions instead.  A
+        failed graceful close also drops the process: its state is unknown and
+        the next call reconnects fresh.  Session history on disk is untouched.
+        """
+        if client.supports_session_close():
+            try:
+                client.close_session(
+                    timeout=min(SESSION_CLOSE_TIMEOUT_SECONDS, _timeout(self.config))
+                )
+            except Exception as error:
+                # Cleanup must never turn a completed answer into a failure.
+                logger.warning(
+                    "ACP session close failed; recycling adapter: %s", error
+                )
+                self._drop_connection()
+            return
+        if self._sessions_on_process >= MAX_SESSIONS_PER_PROCESS:
+            logger.info(
+                "ACP adapter recycled after %s sessions (session/close unsupported)",
+                self._sessions_on_process,
+            )
+            self._drop_connection()
+
     def complete(
         self,
         prompt: str,
@@ -238,6 +275,7 @@ class ACPLLMClient:
                 # only the process and its initialize handshake are reused.
                 client.new_session(timeout=min(120.0, _timeout(self.config)))
                 self._sessions += 1
+                self._sessions_on_process += 1
                 result = client.prompt(prompt, timeout=_timeout(self.config))
             except (ACPError, ACPConfigError, OSError) as error:
                 # A dead pipe or a bad turn invalidates the process; the next
@@ -261,6 +299,7 @@ class ACPLLMClient:
                     acp_provider_name(self.config),
                 )
                 return json.dumps({"error": str(error)}, ensure_ascii=False)
+            self._release_session(client)
             self._last_used = time.monotonic()
             self._schedule_idle_close()
 

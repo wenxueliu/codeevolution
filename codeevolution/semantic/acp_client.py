@@ -27,6 +27,10 @@ ACP_PROTOCOL_VERSION = 1
 class ACPError(RuntimeError):
     """Base error raised by the ACP transport."""
 
+    def __init__(self, message: str, *, code: int | None = None):
+        super().__init__(message)
+        self.code = code
+
 
 class ACPTimeoutError(ACPError):
     """An ACP request did not finish before its deadline."""
@@ -77,6 +81,7 @@ class ACPClient:
         self._close_lock = threading.Lock()
         self._closed = False
         self._cancelled = False
+        self._initialize_result: dict[str, Any] = {}
 
     def start(self) -> None:
         if self._closed:
@@ -108,7 +113,7 @@ class ACPClient:
         threading.Thread(target=self._read_stderr, daemon=True).start()
 
     def initialize(self, timeout: float = 120) -> dict[str, Any]:
-        return self.request(
+        result = self.request(
             "initialize",
             {
                 "protocolVersion": ACP_PROTOCOL_VERSION,
@@ -120,6 +125,43 @@ class ACPClient:
             },
             timeout=timeout,
         )
+        self._initialize_result = result
+        return result
+
+    def supports_session_close(self) -> bool:
+        """Whether the agent advertised ``sessionCapabilities.close``.
+
+        ACP only permits ``session/close`` when the initialize response
+        declares it.  ``{}`` (an empty object) means supported, so truthiness
+        alone is not enough.
+        """
+        capabilities = self._initialize_result.get("agentCapabilities")
+        if not isinstance(capabilities, dict):
+            return False
+        session_capabilities = capabilities.get("sessionCapabilities")
+        if not isinstance(session_capabilities, dict):
+            return False
+        close = session_capabilities.get("close")
+        return isinstance(close, dict) or close is True
+
+    def close_session(self, session_id: str | None = None, timeout: float = 30) -> bool:
+        """Release one active session when the agent supports ``session/close``.
+
+        Closing is idempotent and an unknown session (``-32002``) counts as
+        already closed.  Session history on disk is deliberately not removed;
+        use ``session/delete`` only when the user asks for that.
+        """
+        target = session_id or self.session_id
+        if not target or not self.supports_session_close():
+            return False
+        try:
+            self.request("session/close", {"sessionId": target}, timeout=timeout)
+        except ACPError as error:
+            if getattr(error, "code", None) != -32002:
+                raise
+        if self.session_id == target:
+            self.session_id = ""
+        return True
 
     def new_session(self, timeout: float = 60) -> str:
         response = self.request(
@@ -200,7 +242,10 @@ class ACPClient:
                 continue
             if "error" in message:
                 error = message["error"]
-                raise ACPError(_error_message(method, error, self._stderr_lines))
+                raise ACPError(
+                    _error_message(method, error, self._stderr_lines),
+                    code=error.get("code"),
+                )
             result = message.get("result", {})
             if not isinstance(result, dict):
                 raise ACPError(f"ACP {method} returned a non-object result")

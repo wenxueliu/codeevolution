@@ -233,6 +233,54 @@ def test_connection_probe_uses_the_acp_adapter(tmp_path, monkeypatch):
     assert result["provider"] == "acp"
 
 
+
+SESSION_CLOSE_AGENT = r'''
+import json, os, sys
+
+marker = os.environ.get("ACP_TEST_MARKER", "")
+close_mode = os.environ.get("ACP_TEST_CLOSE_MODE", "ok")
+
+
+def note(line):
+    if marker:
+        with open(marker, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        note("initialize")
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"sessionCapabilities": {"close": {}}},
+            "agentInfo": {"name": "close-acp", "version": "1"}}})
+    elif method == "session/new":
+        note("session")
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s-1"}})
+    elif method == "session/prompt":
+        note("prompt")
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "s-1",
+            "update": {"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": "ok"}}}})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+    elif method == "session/close":
+        note("close")
+        if close_mode == "unknown":
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32002, "message": "Session not found"}})
+        else:
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
+'''
+
+
 MARKER_AGENT = r'''
 import json, os, sys
 
@@ -289,6 +337,73 @@ def test_adapter_process_is_reused_with_a_fresh_session_per_call(tmp_path, monke
     assert lines.count("initialize") == 1
     assert lines.count("session") == 2
     assert lines.count("prompt") == 2
+
+
+def test_session_close_capability_closes_each_session_and_keeps_process(
+    tmp_path, monkeypatch
+):
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setenv("ACP_TEST_MARKER", str(marker))
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, SESSION_CLOSE_AGENT))
+    client = ACPLLMClient(config)
+    try:
+        assert client.complete("first") == "ok"
+        pid = client._client.process.pid
+        for index in range(10):
+            assert client.complete(f"next-{index}") == "ok"
+        assert client._client is not None
+        assert client._client.process.pid == pid
+    finally:
+        client.close()
+
+    lines = marker.read_text(encoding="utf-8").splitlines()
+    assert lines.count("initialize") == 1
+    assert lines.count("session") == 11
+    assert lines.count("prompt") == 11
+    # Every prompt releases its own session; the process is not recycled even
+    # past the fallback threshold because nothing is accumulating.
+    assert lines.count("close") == 11
+
+
+def test_unknown_session_on_close_counts_as_closed(tmp_path, monkeypatch):
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setenv("ACP_TEST_MARKER", str(marker))
+    monkeypatch.setenv("ACP_TEST_CLOSE_MODE", "unknown")
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, SESSION_CLOSE_AGENT))
+    client = ACPLLMClient(config)
+    try:
+        assert client.complete("one") == "ok"
+        assert client.complete("two") == "ok"
+        assert client._client is not None
+    finally:
+        client.close()
+
+    lines = marker.read_text(encoding="utf-8").splitlines()
+    assert lines.count("initialize") == 1
+    assert lines.count("close") == 2
+
+
+def test_adapter_without_session_close_is_recycled_every_ten_sessions(
+    tmp_path, monkeypatch
+):
+    marker = tmp_path / "marker.txt"
+    monkeypatch.setenv("ACP_TEST_MARKER", str(marker))
+    config = _acp_config(tmp_path, _fake_agent(tmp_path, MARKER_AGENT))
+    client = ACPLLMClient(config)
+    try:
+        for index in range(10):
+            assert client.complete(f"call-{index}") == "ok"
+        assert client._client is None
+        assert client.complete("after-recycle") == "ok"
+        assert client._client is not None
+    finally:
+        client.close()
+
+    lines = marker.read_text(encoding="utf-8").splitlines()
+    assert lines.count("initialize") == 2
+    assert lines.count("session") == 11
+    assert lines.count("prompt") == 11
+    assert "close" not in lines
 
 
 def test_factory_shares_one_adapter_per_configuration(tmp_path, monkeypatch):
