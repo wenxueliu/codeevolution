@@ -970,8 +970,6 @@ export default {
   --red-fill: #d42a4a;
   --red-text: #c81e3c;
   --focus: #1d4ed8;
-  max-width: 1120px;
-  margin: 0 auto;
 }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .page-heading h1 { font-size: 24px; margin: 0 0 4px; color: var(--ink); }
@@ -1107,6 +1105,7 @@ export default {
 }
 @media (max-width: 720px) {
   .page-header { flex-direction: column; align-items: stretch; gap: 12px; }
+  .page-heading h1 { font-size: 20px; }
   .header-actions { justify-content: space-between; }
   .header-actions .primary { min-height: 44px; }
 

@@ -23,9 +23,6 @@
     </template>
 
     <template v-else>
-    <UiState v-if="error" kind="error" :title="t('知识提取失败')" :message="errorText(error)" :action-label="t('重试')" :dismiss-label="t('关闭')" @action="load(false)" @dismiss="error = null" />
-    <UiState v-if="loading" kind="loading" :title="t('正在从 CodeGraph 提取结构知识')" :message="t('大型仓库可能需要等待片刻，完成前可以继续浏览当前结果。')" />
-
     <div v-if="snapshotId" class="page-header">
       <div>
         <h1>{{ repoName || t('知识中心') }}</h1>
@@ -38,6 +35,8 @@
         </button>
       </div>
     </div>
+    <UiState v-if="error" kind="error" :title="t('知识提取失败')" :message="errorText(error)" :action-label="t('重试')" :dismiss-label="t('关闭')" @action="load(false)" @dismiss="error = null" />
+    <UiState v-if="loading" kind="loading" :title="t('正在从 CodeGraph 提取结构知识')" :message="t('大型仓库可能需要等待片刻，完成前可以继续浏览当前结果。')" />
 
     <div class="llm-progress" v-if="snapshotId && llmJobActive" data-testid="llm-progress">
       <div class="llm-progress-heading"><span>{{ t('LLM 知识抽取进行中') }}</span><strong>{{ llmProgress.percent }}%</strong></div>
@@ -4505,8 +4504,10 @@ td code { color: #666; word-break: break-all; }
 .endpoint-prompt-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid #e5e5eb; }
 .sm { padding: 5px 10px; font-size: 11px; }
 .json-view { max-height: 650px; overflow: auto; margin: 0; padding: 16px; border-radius: 6px; background: #171725; color: #d8d8e5; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-.project-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.project-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .project-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px; border: 1px solid #e2e5eb; border-radius: 8px; background: #fff; }
+.project-card > div { min-width: 0; }
+.project-card .primary { flex: 0 0 auto; white-space: nowrap; }
 .project-card h2 { margin: 0 0 6px; font-size: 18px; color: #252b36; }
 .project-card p { margin: 0 0 7px; color: #777; font-size: 13px; }
 .project-card code { color: #666; font-size: 11px; overflow-wrap: anywhere; }
@@ -4653,6 +4654,7 @@ tr.selected { background: #fff0f2; }
 }
 @media (max-width: 900px) {
   .page-header { display: block; } .actions { margin-top: 12px; }
+  .page-header > .secondary { margin-top: 12px; }
   .summary-grid { grid-template-columns: repeat(2, 1fr); }
   .content { grid-template-columns: 1fr; }
   .section-nav { display: flex; overflow-x: auto; }

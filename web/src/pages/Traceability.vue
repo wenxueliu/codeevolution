@@ -5,27 +5,28 @@
         <h1>{{ t('提交追溯图') }}</h1>
         <p>{{ t('从提交推断需求与问题，并连接代码文件与已有用例。') }}</p>
       </div>
-      <div class="trace-actions">
-        <input
-          v-model.trim="repo"
-          data-testid="trace-repo"
-          class="repo-input"
-          :placeholder="t('仓库绝对路径')"
-          :aria-label="t('仓库绝对路径')"
-          @keyup.enter="load"
-        />
-        <button class="secondary" type="button" :disabled="busy" @click="load">{{ t('刷新') }}</button>
-        <button
-          class="primary"
-          type="button"
-          data-testid="trace-build"
-          :disabled="building || !repo"
-          @click="build"
-        >
-          {{ building ? t('构建中...') : t('构建追溯图') }}
-        </button>
-      </div>
     </header>
+
+    <div class="trace-toolbar">
+      <input
+        v-model.trim="repo"
+        data-testid="trace-repo"
+        class="repo-input"
+        :placeholder="t('仓库绝对路径')"
+        :aria-label="t('仓库绝对路径')"
+        @keyup.enter="load"
+      />
+      <button class="secondary" type="button" :disabled="busy" @click="load">{{ t('刷新') }}</button>
+      <button
+        class="primary"
+        type="button"
+        data-testid="trace-build"
+        :disabled="building || !repo"
+        @click="build"
+      >
+        {{ building ? t('构建中...') : t('构建追溯图') }}
+      </button>
+    </div>
 
     <p class="trace-note">
       {{ t('需求与问题由提交聚类推断，不是外部需求库；用例关系来自静态 import 与路径匹配，均可人工复核。') }}
@@ -577,11 +578,11 @@ export default {
 
 <style scoped>
 .trace-page { display: flex; flex-direction: column; gap: 16px; }
-.trace-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-.trace-header h1 { margin: 0 0 5px; }
+.trace-header { display: block; }
+.trace-header h1 { margin: 0 0 5px; font-size: 24px; }
 .trace-header p { margin: 0; color: #777; font-size: 13px; }
-.trace-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.repo-input { flex: 1 1 240px; min-width: 0; border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; }
+.trace-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.repo-input { flex: 1 1 320px; max-width: 620px; min-width: 0; border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; }
 .refreshing { margin: 0; color: #777; font-size: 12px; }
 .trace-row:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
 .primary, .secondary { border-radius: 6px; padding: 8px 13px; cursor: pointer; }
@@ -626,14 +627,17 @@ th { color: #777; font-size: 11px; white-space: nowrap; }
 .toolbar-count { color: #888; font-size: 12px; white-space: nowrap; }
 .empty { margin: 0; padding: 28px; text-align: center; color: #888; }
 @media (max-width: 800px) {
-  .repo-input { min-width: 0; width: 100%; }
-  .trace-actions { width: 100%; }
-  .trace-actions button { flex: 1; }
+  .repo-input { flex: 1 1 100%; width: 100%; max-width: none; }
+  .trace-toolbar button { flex: 1 1 0; min-width: 0; min-height: 40px; white-space: nowrap; }
   .summary { flex-wrap: wrap; }
   .summary div { min-width: 50%; }
   .detail-grid { grid-template-columns: 1fr; }
   .tabs { overflow-x: auto; }
   .tabs button { flex: 0 0 auto; }
   .toolbar { flex-direction: column; align-items: stretch; }
+}
+@media (max-width: 720px) {
+  .trace-header h1 { font-size: 20px; }
+  .trace-header p { font-size: 12px; line-height: 1.5; }
 }
 </style>

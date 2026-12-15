@@ -51,7 +51,8 @@
           <span>{{ errorText(scope.loadError) }}</span>
           <button class="secondary sm" type="button" :disabled="loading" @click="load">{{ t('重试') }}</button>
         </p>
-        <div v-if="isMobile" class="member-cards">
+        <p v-else-if="!scope.members.length" class="scope-empty">{{ t('此服务还没有代码仓') }}</p>
+        <div v-if="scope.members.length && isMobile" class="member-cards">
           <label class="member-select-all">
             <input :aria-label="t('选择 {name} 全部成员', { name: scope.name })" type="checkbox" :checked="scopeSelected(scope)" :indeterminate.prop="scopeIndeterminate(scope)" @change="toggleScope(scope, $event.target.checked)">
             <span>{{ t('选择 {name} 全部成员', { name: scope.name }) }}</span>
@@ -75,8 +76,8 @@
             </div>
           </article>
         </div>
-        <div v-else class="table-wrap">
-          <table><thead><tr><th><input :aria-label="t('选择 {name} 全部成员', { name: scope.name })" type="checkbox" :checked="scopeSelected(scope)" :indeterminate.prop="scopeIndeterminate(scope)" @change="toggleScope(scope, $event.target.checked)"></th><th>{{ t('成员') }}</th><th>{{ t('当前 Snapshot') }}</th><th>{{ t('状态') }}</th><th></th></tr></thead>
+        <div v-else-if="scope.members.length" class="table-wrap">
+          <table class="members-table"><thead><tr><th><input :aria-label="t('选择 {name} 全部成员', { name: scope.name })" type="checkbox" :checked="scopeSelected(scope)" :indeterminate.prop="scopeIndeterminate(scope)" @change="toggleScope(scope, $event.target.checked)"></th><th>{{ t('成员') }}</th><th>{{ t('当前 Snapshot') }}</th><th>{{ t('状态') }}</th><th></th></tr></thead>
             <tbody><tr v-for="member in scope.members" :key="member.id">
               <td><input v-model="selectedIds" type="checkbox" :value="member.id" :aria-label="t('选择 {name}', { name: member.display_name })" @change="rememberMemberSnapshot(member)"></td>
               <td>{{ member.display_name }}<small v-if="(member.declared_aliases || []).length" class="member-aliases">{{ member.declared_aliases.join(', ') }}</small></td>
@@ -167,7 +168,7 @@ export default {
         first.focus()
       }
     },
-    syncViewport() { this.isMobile = window.innerWidth <= 720 },
+    syncViewport() { this.isMobile = window.innerWidth <= 900 },
     async load() {
       this.loading = true; this.error = null; this.actionError = null
       try {
@@ -379,6 +380,7 @@ export default {
 .run-card .muted { margin: 8px 0; }
 .run-members { margin-top: 10px; }
 .snapshot-scope h2 { margin: 0 0 10px; }
+.scope-empty { margin: 0 0 24px; color: #777; font-size: 13px; }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .page-header h1 { font-size: 24px; margin-bottom: 4px; }
 .page-header p { color: #777; font-size: 13px; }
@@ -396,6 +398,12 @@ button:disabled { opacity: .55; cursor: wait; }
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align: left; }
+.members-table th:nth-child(1), .members-table td:nth-child(1) { width: 40px; }
+.members-table th:nth-child(2) { width: 24%; }
+.members-table th:nth-child(3) { width: 32%; }
+.members-table th:nth-child(4) { width: 12%; }
+.members-table td.member-actions { justify-content: flex-end; flex-wrap: nowrap; }
+.member-actions .primary, .member-actions .secondary { white-space: nowrap; }
 .attempt-detail { max-width: 320px; word-break: break-word; }
 .run-status { margin-left: 8px; }
 .status-pending, .status-queued { color: #8b5e00; }.status-running { color: #1769aa; }.status-completed, .status-unchanged { color: #19703a; }.status-failed, .status-interrupted { color: #b3261e; }.status-cancelled { color: #666; }
@@ -413,20 +421,7 @@ th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align
 .config-actions button { border-radius: 6px; padding: 8px 14px; cursor: pointer; }
 .config-notice { margin: 12px 0 0; color: #19703a; font-size: 12px; }
 .config-error { margin: 12px 0 0; color: #b3261e; font-size: 12px; }
-@media (max-width: 720px) {
-  .member-config-backdrop { padding: 0; }
-  .member-config-dialog { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; }
-  .page-header { display: block; margin-bottom: 14px; }
-  .page-header h1 { font-size: 20px; }
-  .page-header p { font-size: 12px; line-height: 1.5; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  .actions button { flex: 1 1 calc(50% - 4px); min-height: 40px; }
-  .snapshot-scope, .run-card { margin-bottom: 18px; }
-  .view-card { flex-wrap: wrap; gap: 6px 10px; }
-  .view-card small { flex-basis: 100%; overflow-wrap: anywhere; }
-  .run-header { display: block; }
-  .run-actions { margin-top: 8px; }
-  .snapshot-scope h2 { font-size: 18px; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
   .member-cards, .run-member-cards { display: grid; gap: 10px; }
   .member-select-all { display: flex; align-items: center; gap: 8px; padding: 2px 4px 4px; color: #555; font-size: 12px; }
   .member-card, .run-member-card { padding: 12px; border: 1px solid #e7e7eb; border-radius: 8px; background: #fff; }
@@ -447,5 +442,20 @@ th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align
   .run-member-detail { overflow-wrap: anywhere; }
   .run-member-card button { margin-top: 9px; min-height: 34px; }
   .member-actions .primary.sm, .member-actions .secondary.sm { min-height: 32px; }
+}
+@media (max-width: 720px) {
+  .member-config-backdrop { padding: 0; }
+  .member-config-dialog { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; }
+  .page-header { display: block; margin-bottom: 14px; }
+  .page-header h1 { font-size: 20px; }
+  .page-header p { font-size: 12px; line-height: 1.5; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .actions button { flex: 1 1 calc(50% - 4px); min-height: 40px; }
+  .snapshot-scope, .run-card { margin-bottom: 18px; }
+  .view-card { flex-wrap: wrap; gap: 6px 10px; }
+  .view-card small { flex-basis: 100%; overflow-wrap: anywhere; }
+  .run-header { display: block; }
+  .run-actions { margin-top: 8px; }
+  .snapshot-scope h2 { font-size: 18px; overflow-wrap: anywhere; }
 }
 </style>
