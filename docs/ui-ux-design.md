@@ -164,7 +164,7 @@ sessionStorage 保存 `codeevolution:last-snapshot-id` / `-member` / `-graph-vie
 ### 10.4 视觉与主题
 
 - 单一亮色主题；品牌红 `#e94560`，导航深底 `#1a1a2e`；无暗色模式。
-- CSS 组织：App.vue 全局样式 + 每页面/组件 `<style scoped>`，无预处理器与 design tokens。
+- CSS 组织：App.vue 全局样式 + 每页面/组件 `<style scoped>`，无预处理器；共享可访问色（`--ce-primary` / `--ce-primary-text` / `--ce-muted` / 禁用态等）与 Element Plus 主色（`--el-color-primary*`）在 App.vue 的 `:root` 定义。填充动作与 Element Plus 主按钮使用 `#d42a4a`（白字对比度 ≥4.5:1），品牌红 `#e94560` 保留为边框/强调色。
 - 组件双风格并存：Element Plus 集中在 GraphView 与 el-tree；其余页面用原生 table/button（`.primary/.secondary/.sm`）与自绘 backdrop 弹窗。新增界面优先沿用所在页面的既有风格。
 
 ### 10.5 可访问性与响应式

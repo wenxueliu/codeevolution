@@ -102,6 +102,26 @@ export default {
 </script>
 
 <style>
+/* Shared accessible palette. Filled actions keep white text above 4.5:1;
+   red text and muted text keep 4.5:1 on the light surfaces used across the
+   console. The Element Plus primary ramp is aligned to the brand red so its
+   buttons and tags no longer fall back to the stock blue. */
+:root {
+  --ce-primary: #d42a4a;
+  --ce-primary-hover: #b81f3b;
+  --ce-primary-text: #c81e3c;
+  --ce-accent: #e94560;
+  --ce-muted: #5f6673;
+  --ce-disabled-bg: #eceef2;
+  --ce-disabled-text: #525a67;
+  --el-color-primary: #d42a4a;
+  --el-color-primary-light-3: #b81f3b;
+  --el-color-primary-light-5: #e59cac;
+  --el-color-primary-light-7: #f2c3cd;
+  --el-color-primary-light-8: #f8dce2;
+  --el-color-primary-light-9: #fdf2f4;
+  --el-color-primary-dark-2: #a81f36;
+}
 .app { min-height: 100vh; display: flex; flex-direction: column; }
 .nav {
   position: sticky; top: 0; z-index: 50;
@@ -117,7 +137,7 @@ export default {
 .nav-links a { color: #aaa; text-decoration: none; font-size: 14px; padding: 6px 0; border-bottom: 2px solid transparent; transition: all 0.2s; }
 .nav-links a:hover, .nav-links a.router-link-active { color: #fff; border-bottom-color: #e94560; }
 .nav-right { display: flex; align-items: center; }
-.nav-repo { color: #e94560; font-size: 13px; font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-repo { color: #f05a74; font-size: 13px; font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .llm-settings-button { margin-left: 12px; border: 1px solid #4b4b61; background: transparent; color: #ddd; border-radius: 6px; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
 .locale-button { margin-left: 6px; border: 1px solid #4b4b61; background: transparent; color: #ddd; border-radius: 6px; padding: 6px 9px; cursor: pointer; font-weight: 600; }
 .nav-menu-button { display: none; }

@@ -68,5 +68,5 @@ marker path { fill: #94a3b8; }
 .node-resource rect { fill: #fff7ed; stroke: #f59e0b; }
 .node-unknown rect { fill: #f8fafc; stroke: #94a3b8; stroke-dasharray: 4 3; }
 .node-label { fill: #1f2937; font-size: 12px; font-weight: 650; }
-.node-meta { fill: #64748b; font-size: 10px; }
+.node-meta { fill: #64748b; font-size: 11px; }
 </style>

@@ -260,24 +260,26 @@ export default {
 .settings-backdrop { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 18px; background: #11182799; }
 .settings-dialog { width: min(560px, 100%); max-height: calc(100vh - 36px); overflow: auto; background: white; border-radius: 10px; box-shadow: 0 18px 60px #0005; }
 header { display: flex; justify-content: space-between; gap: 18px; padding: 20px 22px; border-bottom: 1px solid #ececf0; }
-header h2 { font-size: 20px; margin-bottom: 4px; } header p { color: #777; font-size: 12px; } header button { border: 0; background: none; color: #777; font-size: 25px; cursor: pointer; }
+header h2 { font-size: 20px; margin-bottom: 4px; } header p { color: var(--ce-muted); font-size: 12px; } header button { border: 0; background: none; color: var(--ce-muted); font-size: 25px; cursor: pointer; }
 form { display: grid; gap: 15px; padding: 20px 22px; }
-label { display: grid; gap: 5px; color: #353b47; font-size: 13px; font-weight: 600; } label span { color: #9298a3; font-size: 11px; font-weight: 400; }
+label { display: grid; gap: 5px; color: #353b47; font-size: 13px; font-weight: 600; } label span { color: var(--ce-muted); font-size: 11px; font-weight: 400; }
 input, select { border: 1px solid #cdd2db; border-radius: 6px; padding: 9px 10px; font: inherit; background: white; }
 .budget-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 560px) { .budget-row { grid-template-columns: 1fr; } }
 .toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid #e3e6ec; border-radius: 6px; background: #fafbfc; }
-.toggle-row span { display: grid; gap: 3px; color: #353b47; font-weight: 600; } .toggle-row small { color: #9298a3; font-size: 11px; font-weight: 400; line-height: 1.5; }
+.toggle-row span { display: grid; gap: 3px; color: #353b47; font-weight: 600; } .toggle-row small { color: var(--ce-muted); font-size: 11px; font-weight: 400; line-height: 1.5; }
 .toggle-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #e94560; cursor: pointer; }
-.toggle-note { margin: -5px 0 0; color: #a0761f; font-size: 11px; }
+.toggle-note { margin: -5px 0 0; color: #7a5c00; font-size: 11px; }
 .toggle-row input:disabled { cursor: not-allowed; opacity: .55; }
 .environment-notice { padding: 10px 12px; border: 1px solid #f1d58d; border-radius: 6px; background: #fff9e8; color: #715917; font-size: 12px; line-height: 1.5; }
-.security-note { color: #777; font-size: 11px; margin: -5px 0 0; }
+.security-note { color: var(--ce-muted); font-size: 11px; margin: -5px 0 0; }
 .status-row { display: flex; align-items: center; gap: 7px; color: #666; font-size: 12px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #aaa; }.status-dot.ready { background: #20a464; }
 .actions { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; padding-top: 5px; }
-.actions button { border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; }.actions button:disabled { opacity: .55; cursor: wait; }
-.primary { background: #e94560; color: white; }.secondary { background: #eceef3; color: #333; }.danger { background: transparent; color: #a82038; }
-.success { margin: 0; color: #16834b; font-size: 12px; }.loading { padding: 40px 22px; color: #777; }
+.actions button { border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; }.actions button:disabled { opacity: 1; cursor: not-allowed; }
+.primary:disabled, .secondary:disabled { background: var(--ce-disabled-bg); color: var(--ce-disabled-text); }
+.primary { background: var(--ce-primary); color: white; }
+.primary:hover:not(:disabled) { background: var(--ce-primary-hover); }.secondary { background: #eceef3; color: #333; }.danger { background: transparent; color: #a82038; }
+.success { margin: 0; color: #16834b; font-size: 12px; }.loading { padding: 40px 22px; color: var(--ce-muted); }
 @media (max-width: 560px) { .settings-backdrop { padding: 0; }.settings-dialog { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; }.actions { grid-template-columns: 1fr 1fr; }.actions span { display: none; }.actions button { width: 100%; }.actions .danger { grid-column: 1 / -1; }.settings-dialog form { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); } }
 </style>

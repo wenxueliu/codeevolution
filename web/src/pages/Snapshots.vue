@@ -374,27 +374,29 @@ export default {
 .view-card { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
 .view-card code, .view-card small { min-width: 0; overflow-wrap: anywhere; }
 .member-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.view-card small { color: #777; flex: 1; }
+.view-card small { color: var(--ce-muted); flex: 1; }
 .run-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .run-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .run-card .muted { margin: 8px 0; }
 .run-members { margin-top: 10px; }
 .snapshot-scope h2 { margin: 0 0 10px; }
-.scope-empty { margin: 0 0 24px; color: #777; font-size: 13px; }
+.scope-empty { margin: 0 0 24px; color: var(--ce-muted); font-size: 13px; }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .page-header h1 { font-size: 24px; margin-bottom: 4px; }
-.page-header p { color: #777; font-size: 13px; }
+.page-header p { color: var(--ce-muted); font-size: 13px; }
 .inline-error, .inline-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 9px 12px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
 .inline-error { border: 1px solid #efc4cb; background: #fff4f5; color: #8d2437; }
 .inline-notice { border: 1px solid #dce2ec; background: #f4f7fb; color: #4d5665; }
 .status-failed { color: #b3261e; }
 .actions { display: flex; gap: 8px; flex-shrink: 0; }
-.primary { border: 0; background: #e94560; color: #fff; }
+.primary { border: 0; background: var(--ce-primary); color: #fff; }
+.primary:hover:not(:disabled) { background: var(--ce-primary-hover); }
 .secondary { border: 1px solid #cdd2dc; background: #fff; color: #444; }
 .primary, .secondary { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .actions button, .member-actions .primary, .member-actions .secondary { border-radius: 6px; padding: 8px 13px; cursor: pointer; }
 .member-actions .primary.sm, .member-actions .secondary.sm { padding: 6px 10px; font-size: 11px; }
-button:disabled { opacity: .55; cursor: wait; }
+.primary:disabled, .secondary:disabled { background: var(--ce-disabled-bg); color: var(--ce-disabled-text); border-color: #dadde4; opacity: 1; cursor: not-allowed; }
+.secondary:hover:not(:disabled) { background: #f5f6f8; }
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align: left; }
@@ -407,8 +409,8 @@ th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align
 .attempt-detail { max-width: 320px; word-break: break-word; }
 .run-status { margin-left: 8px; }
 .status-pending, .status-queued { color: #8b5e00; }.status-running { color: #1769aa; }.status-completed, .status-unchanged { color: #19703a; }.status-failed, .status-interrupted { color: #b3261e; }.status-cancelled { color: #666; }
-.muted { color: #777; }
-.member-aliases { display: block; margin-top: 3px; color: #777; font-size: 11px; font-weight: normal; overflow-wrap: anywhere; }
+.muted { color: var(--ce-muted); }
+.member-aliases { display: block; margin-top: 3px; color: var(--ce-muted); font-size: 11px; font-weight: normal; overflow-wrap: anywhere; }
 .member-config-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgb(15 23 42 / 55%); }
 .member-config-dialog { width: min(560px, 100%); max-height: calc(100vh - 36px); overflow: auto; padding: 20px; background: #fff; border-radius: 10px; box-shadow: 0 18px 60px rgb(0 0 0 / 35%); }
 .member-config-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -416,7 +418,7 @@ th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align
 .member-config-dialog label { display: block; margin-top: 14px; }
 .member-config-dialog label span { display: block; margin-bottom: 6px; color: #333; font-size: 13px; font-weight: 600; }
 .member-config-dialog input { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #cdd2dc; border-radius: 6px; font: inherit; }
-.member-config-dialog label small { display: block; margin-top: 5px; color: #777; font-size: 11px; line-height: 1.45; }
+.member-config-dialog label small { display: block; margin-top: 5px; color: var(--ce-muted); font-size: 11px; line-height: 1.45; }
 .config-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .config-actions button { border-radius: 6px; padding: 8px 14px; cursor: pointer; }
 .config-notice { margin: 12px 0 0; color: #19703a; font-size: 12px; }
@@ -430,7 +432,7 @@ th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align
   .member-card-head b { font-size: 14px; overflow-wrap: anywhere; }
   .member-card-state { flex: none; padding: 2px 7px; border-radius: 10px; background: #eaf8f0; color: #23764a; font-size: 11px; }
   .member-card-state.unparsed { background: #f0f0f5; color: #666; }
-  .member-card-snapshot { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; color: #777; font-size: 11px; }
+  .member-card-snapshot { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; color: var(--ce-muted); font-size: 11px; }
   .member-card-snapshot span { flex: none; }
   .member-card-snapshot code { color: #444; font-size: 11px; word-break: break-all; }
   .member-card-check { margin: 6px 0 0; font-size: 11px; }
@@ -438,7 +440,7 @@ th, td { padding: 10px; border-bottom: 1px solid var(--border, #ddd); text-align
   .member-card .member-actions .primary, .member-card .member-actions .secondary { flex: 1; min-height: 36px; padding: 6px 10px; font-size: 12px; }
   .run-member-head b { font-size: 14px; overflow-wrap: anywhere; }
   .run-member-card p { display: flex; gap: 8px; margin: 7px 0 0; color: #555; font-size: 12px; line-height: 1.45; }
-  .run-member-card p > span { flex: none; color: #888; font-size: 11px; }
+  .run-member-card p > span { flex: none; color: var(--ce-muted); font-size: 11px; }
   .run-member-detail { overflow-wrap: anywhere; }
   .run-member-card button { margin-top: 9px; min-height: 34px; }
   .member-actions .primary.sm, .member-actions .secondary.sm { min-height: 32px; }

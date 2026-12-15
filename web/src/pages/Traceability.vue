@@ -580,14 +580,16 @@ export default {
 .trace-page { display: flex; flex-direction: column; gap: 16px; }
 .trace-header { display: block; }
 .trace-header h1 { margin: 0 0 5px; font-size: 24px; }
-.trace-header p { margin: 0; color: #777; font-size: 13px; }
+.trace-header p { margin: 0; color: var(--ce-muted); font-size: 13px; }
 .trace-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .repo-input { flex: 1 1 320px; max-width: 620px; min-width: 0; border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; }
-.refreshing { margin: 0; color: #777; font-size: 12px; }
+.refreshing { margin: 0; color: var(--ce-muted); font-size: 12px; }
 .trace-row:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
 .primary, .secondary { border-radius: 6px; padding: 8px 13px; cursor: pointer; }
-.primary { border: 0; background: #e94560; color: #fff; }
-.primary:disabled, .secondary:disabled { opacity: .55; cursor: default; }
+.primary { border: 0; background: var(--ce-primary); color: #fff; }
+.primary:hover:not(:disabled) { background: var(--ce-primary-hover); }
+.primary:disabled, .secondary:disabled { background: var(--ce-disabled-bg); color: var(--ce-disabled-text); border-color: #dadde4; cursor: not-allowed; }
+.secondary:hover:not(:disabled) { background: #f5f6f8; }
 .secondary { border: 1px solid #cdd2dc; background: #fff; color: #444; }
 .trace-note { margin: 0; padding: 10px 14px; border: 1px solid #f0d9a8; background: #fffaf0; color: #7a5a16; border-radius: 8px; font-size: 12px; line-height: 1.55; }
 .inline-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; padding: 10px 14px; border-radius: 6px; background: #fdecef; color: #8d2437; font-size: 13px; overflow-wrap: anywhere; }
@@ -595,19 +597,19 @@ export default {
 .summary div { flex: 1; padding: 13px 16px; border-right: 1px solid #eee; }
 .summary div:last-child { border: 0; }
 .summary strong, .summary span { display: block; }
-.summary strong { font-size: 21px; color: #e94560; }
-.summary span { color: #777; font-size: 12px; margin-top: 3px; }
-.trace-meta { margin: 0; display: flex; gap: 14px; flex-wrap: wrap; color: #777; font-size: 12px; }
+.summary strong { font-size: 21px; color: var(--ce-primary-text); }
+.summary span { color: var(--ce-muted); font-size: 12px; margin-top: 3px; }
+.trace-meta { margin: 0; display: flex; gap: 14px; flex-wrap: wrap; color: var(--ce-muted); font-size: 12px; }
 .trace-meta code, .trace-title, .trace-id { overflow-wrap: anywhere; }
 .trace-meta code { color: #333; }
 .tabs { display: flex; gap: 6px; }
 .tabs button { border: 1px solid #e1e4ea; background: #fff; color: #555; border-radius: 6px; padding: 7px 12px; cursor: pointer; }
-.tabs button.active { border-color: #e94560; color: #e94560; background: #fff5f7; }
+.tabs button.active { border-color: #e94560; color: var(--ce-primary-text); background: #fff5f7; }
 .panel { background: #fff; border: 1px solid #e7e7eb; border-radius: 8px; overflow: hidden; }
 .table-wrap { overflow: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 10px 12px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
-th { color: #777; font-size: 11px; white-space: nowrap; }
+th { color: var(--ce-muted); font-size: 11px; white-space: nowrap; }
 .trace-row { cursor: pointer; }
 .trace-row:hover, .trace-row.expanded { background: #fff9fa; }
 .trace-id { display: block; color: #2670a6; font-size: 11px; margin-bottom: 2px; }
@@ -624,8 +626,8 @@ th { color: #777; font-size: 11px; white-space: nowrap; }
 .toolbar { display: flex; gap: 12px; align-items: end; padding: 12px; border-bottom: 1px solid #eee; }
 .toolbar .search { flex: 1; display: grid; gap: 5px; color: #555; font-size: 12px; }
 .toolbar input { border: 1px solid #cfd3da; border-radius: 5px; padding: 7px 8px; }
-.toolbar-count { color: #888; font-size: 12px; white-space: nowrap; }
-.empty { margin: 0; padding: 28px; text-align: center; color: #888; }
+.toolbar-count { color: var(--ce-muted); font-size: 12px; white-space: nowrap; }
+.empty { margin: 0; padding: 28px; text-align: center; color: var(--ce-muted); }
 @media (max-width: 800px) {
   .repo-input { flex: 1 1 100%; width: 100%; max-width: none; }
   .trace-toolbar button { flex: 1 1 0; min-width: 0; min-height: 40px; white-space: nowrap; }

@@ -98,17 +98,17 @@ function stepText(step) {
 
 <style scoped>
 .nrr { font-size: 12px; display: grid; gap: 8px; }
-.nrr-hint { color: #8a8f9a; font-size: 11px; line-height: 1.6; margin: 0; }
+.nrr-hint { color: var(--ce-muted); font-size: 11px; line-height: 1.6; margin: 0; }
 .nrr-hint em { color: #5c5f68; font-style: normal; font-weight: 600; }
-.nrr-note { color: #b98a00; font-size: 11px; background: #fff8e1; border-radius: 6px; padding: 8px 10px; margin: 0; }
+.nrr-note { color: #7a5c00; font-size: 11px; background: #fff8e1; border-radius: 6px; padding: 8px 10px; margin: 0; }
 .nrr-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .nrr-title { color: #333; font-size: 12px; }
-.nrr-sub { color: #a0a6b1; font-size: 10px; word-break: break-all; }
-.nrr-loading, .nrr-muted { color: #8a8f9a; font-size: 11px; margin: 0; }
+.nrr-sub { color: var(--ce-muted); font-size: 11px; word-break: break-all; }
+.nrr-loading, .nrr-muted { color: var(--ce-muted); font-size: 11px; margin: 0; }
 .nrr-api-mode { display: grid; gap: 8px; }
 .nrr-api-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .nrr-api-progress { color: #2a6496; background: #e3f0fc; border-radius: 6px; padding: 7px 8px; margin: 0; line-height: 1.5; }
-.nrr-api-meta { display: flex; align-items: center; gap: 6px; color: #8a8f9a; font-size: 10px; }
+.nrr-api-meta { display: flex; align-items: center; gap: 6px; color: var(--ce-muted); font-size: 11px; }
 .nrr-api-card { border: 1px solid #ececf2; border-radius: 6px; padding: 8px 9px; background: #fff; line-height: 1.55; }
 .nrr-api-card h4 { margin: 0 0 4px; font-size: 11px; color: #555; }
 .nrr-api-card p { margin: 0; color: #454852; }
@@ -116,11 +116,12 @@ function stepText(step) {
 .nrr-api-card summary { cursor: pointer; color: #555; font-weight: 600; }
 
 /* visual parity with Knowledge.vue's business-rule panel */
-.br-status { font-size: 10px; padding: 2px 6px; border-radius: 8px; margin-left: 6px; font-weight: 400; }
+.br-status { font-size: 11px; padding: 2px 6px; border-radius: 8px; margin-left: 6px; font-weight: 400; }
 .br-loading { background: #e3f0fc; color: #2a6496; }
 .br-completed { background: #eaf8f0; color: #23764a; }
 .br-failed { background: #ffeaea; color: #b8324a; }
-.primary { background: #e94560; color: white; }
+.primary { background: var(--ce-primary); color: white; }
+.primary:hover:not(:disabled) { background: var(--ce-primary-hover); }
 .secondary { background: #ececf2; color: #333; }
 button { border: 0; border-radius: 6px; padding: 6px 10px; font-size: 11px; cursor: pointer; }
 button:disabled { opacity: 0.55; cursor: default; }

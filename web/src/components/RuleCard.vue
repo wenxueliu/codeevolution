@@ -49,30 +49,30 @@ export default {
 </script>
 
 <style scoped>
-.rule-card { border: 1px solid #e2e5eb; border-left: 3px solid #c9ced8; border-radius: 8px; padding: 12px 14px; background: #fff; }
-.rule-card.shared { border-left-color: #2f7de1; background: #fbfdff; }
-.rule-type-validation { border-left-color: #2f7de1; }
-.rule-type-authorization { border-left-color: #d1435b; }
-.rule-type-workflow { border-left-color: #7a5cd6; }
-.rule-type-calculation { border-left-color: #2e9b6b; }
-.rule-type-transformation { border-left-color: #b0791f; }
-.rule-type-consistency { border-left-color: #d1782f; }
-.rule-type-contract { border-left-color: #1b8a9a; }
+.rule-card { border: 1px solid #e2e5eb; border-radius: 8px; padding: 12px 14px; background: #fff; }
+.rule-card.shared { border-color: #b9d1f5; background: #fbfdff; }
+.rule-type-validation .rule-type-badge { background: #eef4fd; color: #1f5fb8; }
+.rule-type-authorization .rule-type-badge { background: #fdecef; color: #b8324a; }
+.rule-type-workflow .rule-type-badge { background: #f1eefb; color: #5b3fb5; }
+.rule-type-calculation .rule-type-badge { background: #e8f7ed; color: #23764a; }
+.rule-type-transformation .rule-type-badge { background: #fdf2e9; color: #8a5a00; }
+.rule-type-consistency .rule-type-badge { background: #fff1e6; color: #8a4b12; }
+.rule-type-contract .rule-type-badge { background: #e6f6f8; color: #126b78; }
 .rule-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .rule-type-badge { padding: 1px 7px; border-radius: 10px; background: #eef1f6; color: #55637a; font-size: 11px; }
-.rule-role { font-size: 11px; color: #8a94a6; }
-.rule-role.shared { color: #2f7de1; font-weight: 600; }
-.rule-groups { margin-left: auto; color: #8a94a6; font-size: 11px; }
+.rule-role { font-size: 11px; color: var(--ce-muted); }
+.rule-role.shared { color: #1f5fb8; font-weight: 600; }
+.rule-groups { margin-left: auto; color: var(--ce-muted); font-size: 11px; }
 .rule-text { margin: 0 0 8px; color: #252b36; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .rule-facts { margin: 0 0 8px; display: grid; gap: 4px; font-size: 12px; }
 .rule-facts div { display: flex; gap: 8px; }
-.rule-facts dt { color: #8a94a6; min-width: 56px; }
+.rule-facts dt { color: var(--ce-muted); min-width: 56px; }
 .rule-facts dd { margin: 0; color: #4d5665; }
 .rule-facts code { background: #f4f6fa; padding: 1px 4px; border-radius: 3px; }
 .rule-evidence { border-top: 1px dashed #e6e9ef; padding-top: 8px; }
-.rule-evidence summary { cursor: pointer; color: #2f7de1; font-size: 12px; }
+.rule-evidence summary { cursor: pointer; color: #1f5fb8; font-size: 12px; }
 .rule-evidence-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 0 0 10px; }
 .rule-evidence-row code { font-size: 12px; color: #252b36; overflow-wrap: anywhere; }
-.rule-handler { margin-left: 8px; color: #8a94a6; font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
-.rule-evidence-row small { color: #8a94a6; font-size: 11px; }
+.rule-handler { margin-left: 8px; color: var(--ce-muted); font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
+.rule-evidence-row small { color: var(--ce-muted); font-size: 11px; }
 </style>

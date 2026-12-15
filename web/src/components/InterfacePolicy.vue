@@ -357,7 +357,7 @@ export default {
 .policy-panel-heading { display: flex; align-items: baseline; justify-content: space-between; }
 .policy-panel-heading h4 { margin: 0; font-size: 13px; color: #252b36; }
 .policy-panel-heading span { font-size: 11px; color: #67707f; }
-.policy-panel-hint { margin: 4px 0 8px; font-size: 11px; color: #7a828f; line-height: 1.5; }
+.policy-panel-hint { margin: 4px 0 8px; font-size: 11px; color: var(--ce-muted); line-height: 1.5; }
 .policy-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .policy-chip { display: inline-flex; align-items: center; gap: 4px; background: #eef1f6; border-radius: 10px; padding: 1px 4px 1px 8px; font-size: 11px; }
 .policy-chip-remove { border: 0; background: transparent; color: #8a5a12; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 2px; }
@@ -370,5 +370,5 @@ export default {
 .policy-preview-list { margin: 0; padding-left: 16px; max-height: 220px; overflow: auto; display: grid; gap: 3px; }
 .policy-preview-list li { font-size: 11px; color: #47505f; }
 .policy-preview-list code { background: #eef1f6; border-radius: 4px; padding: 0 5px; }
-.policy-preview-list small { margin-left: 6px; color: #8a919d; }
+.policy-preview-list small { margin-left: 6px; color: var(--ce-muted); }
 </style>
