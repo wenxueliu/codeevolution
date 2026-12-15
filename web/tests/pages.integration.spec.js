@@ -419,10 +419,30 @@ describe('repository and knowledge pages', () => {
     })
     await flushPromises()
     const text = wrapper.text()
-    expect(text).toContain('Connect a service')
-    expect(text).toContain('Index ready')
+    expect(text).toContain('Connect a repository')
+    expect(text).toContain('CodeGraph ready')
     expect(text).not.toMatch(/[\u4e00-\u9fff]/)
     setLocale('zh')
+  })
+
+  it('names the newest repository in the service evidence link and explains the status filter', async () => {
+    const { wrapper } = mountPage(Home, {
+      '/api/scopes': { scopes: [{ id: 'scope-mall', name: 'mall' }] },
+      '/api/scopes/scope-mall/members': { members: [
+        { id: 'member-api', display_name: 'api', registered_path: '/workspace/api', index_state: 'ready', snapshot: { id: 'snap-api', captured_at: '2026-12-01T00:00:00+00:00' } },
+        { id: 'member-web', display_name: 'web', registered_path: '/workspace/web', index_state: 'ready', snapshot: { id: 'snap-web', captured_at: '2026-12-02T00:00:00+00:00' } },
+      ] },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('快照覆盖 2/2')
+    expect(wrapper.text()).toContain('最新快照')
+    const evidence = wrapper.findAll('a.primary.sm')
+    expect(evidence).toHaveLength(1)
+    expect(evidence[0].text()).toBe('查看最新证据')
+    expect(evidence[0].attributes('aria-label')).toBe('查看最新证据（web）')
+    expect(wrapper.find('.repo-name-link').attributes('aria-label')).toBe('查看 api 的证据')
+    await wrapper.find('[data-testid="scope-filter"]').setValue('attention')
+    expect(wrapper.text()).toContain('需要关注：还没有代码仓')
   })
 
   it('runs analysis for every member of a scope and carries the scope into Snapshots', async () => {
@@ -449,7 +469,7 @@ describe('repository and knowledge pages', () => {
     })
     await flushPromises()
     expect(wrapper.find('[data-testid="run-analysis"]').exists()).toBe(false)
-    expect(wrapper.find('.cell-actions .primary').text()).toBe('添加代码仓')
+    expect(wrapper.find('.cell-actions .primary').text()).toBe('接入代码仓')
     expect(wrapper.text()).toContain('此服务还没有代码仓')
   })
 
@@ -459,7 +479,7 @@ describe('repository and knowledge pages', () => {
       '/api/scopes/scope-mall/members': { members: [{ id: 'member-mall', display_name: 'mall', registered_path: '/workspace/mall', index_state: 'no_index' }] },
     })
     await flushPromises()
-    expect(wrapper.find('.repo-index').text()).toBe('未初始化索引')
+    expect(wrapper.find('.repo-index').text()).toBe('未初始化代码图谱')
     expect(wrapper.find('.chip-dot').classes()).toContain('dot-no_index')
   })
 
@@ -514,7 +534,7 @@ describe('repository and knowledge pages', () => {
     await flushPromises()
     await wrapper.find('[data-testid="add-repository"]').trigger('click')
     await wrapper.find('[data-testid="repository-name"]').setValue('mall')
-    expect(wrapper.text()).toContain('已存在，会添加到该服务')
+    expect(wrapper.text()).toContain('已存在，代码仓会接入该服务')
   })
 
   it('registers a repository from the empty-state workflow', async () => {
