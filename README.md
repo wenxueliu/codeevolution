@@ -7,7 +7,7 @@
 ```bash
 cd services/codehistory
 
-# 安装
+# 安装后端
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 
@@ -20,21 +20,14 @@ cd ..
 # 安装 CodeGraph（代码解析引擎）
 npm i -g @colbymchenry/codegraph@0.9.x
 
-# 初始化代码图谱
+# 为目标仓库初始化代码图谱
 (cd /path/to/your/repo && codegraph init)
-
-# 多仓微服务拓扑
-.venv/bin/codeevolution register -n my-svc -r /path/to/repo
-# 创建 Graph View 后再查询拓扑：
-# .venv/bin/codeevolution topology --view-id <view-id>
-
-# 将多个仓库注册为一个逻辑服务（例如前端 + 后端）
-.venv/bin/codeevolution register -n mall -r /path/to/mall -r /path/to/mall-admin-web
 
 # 启动 Web 面板
 .venv/bin/codeevolution web --port 8765
-# 浏览器访问 http://localhost:8765
 ```
+
+浏览器访问 `http://localhost:8765`。注册仓库/逻辑服务、创建分析快照、查看知识维度、生成多仓拓扑、ADR 与追溯图等操作都在页面中完成，不需要手工执行 CLI。脚本、批量和 MCP 集成的命令行用法见 [CLI 命令参考](docs/cli.md)。
 
 `codeevolution web` 会从 `web/dist/` 加载前端静态资源。如果修改了 `web/src/`，需要重新运行 `cd web && npm run build` 后再启动服务。前端依赖要求 Node.js 20.19+（20.x 或 22.x）。前端开发时可分别启动后端 `.venv/bin/codeevolution web --port 8765` 和前端 `cd web && npm run dev`，然后访问 `http://localhost:5173`。
 
@@ -52,26 +45,25 @@ Windows 用户请参考 [Windows (PowerShell) 安装与启动](INSTALL.md#window
 | Phase 2 | 配置消费 / 外部依赖 / 权限模型 / 热力图 | CodeGraph SQLite + 规则引擎 |
 | Phase 3 | 错误目录 / 状态机 | CodeGraph SQLite + litellm (LLM) |
 
-**ADR 生成**：`adr commits` 分页展示**整个 git 历史**，每个提交都带生命周期状态
+**ADR 生成**：ADR 工作台分页展示**整个 git 历史**，每个提交都带生命周期状态
 （待生成 / 生成中 / 已生成 / 已导出 / 已跳过等），规则过滤与 AI 分诊共同判定候选，
-进度按整段历史统计；可单个或勾选批量生成，`--offset` 翻页；`adr gen
---commit/--file/--text/--history/--commits` 让模型
-生成 MADR 4.0 草稿（输出模板可按服务自定义），写入 `adr.db`。`adr backtest` 把草稿与
-当前代码证据回测，输出置信度、结论与理由；`adr review` 人工审批并打分后，`adr export`
-才能写入仓库 `docs/adr` 并重建索引。`adr debug` 查看「来源 → 提示词 → 模型输出 → 回测」
-的完整映射。分析发布时仓库已有 ADR 进入 `-s adr` 快照事实并执行 R1/R2 结构校验。
+进度按整段历史统计；可单个或勾选批量生成，让模型生成 MADR 4.0 草稿（输出模板可按服务自定义），写入 `adr.db`。回测把
+草稿与当前代码证据对照，输出置信度、结论与理由；人工审批并打分后，导出才写入仓库 `docs/adr` 并重建索引。调试视图查看「来源 → 提示词 → 模型输出 → 回测」
+的完整映射。分析发布时仓库已有 ADR 作为快照事实并执行 R1/R2 结构校验。
 
 ### 2. Cross-Repo Analyzer — 多仓微服务分析（5 维）
 
-跨代码仓拼接服务间调用关系，支持 HTTP + MQ + gRPC 全通道分析：
+跨代码仓拼接服务间调用关系，支持 HTTP + MQ + gRPC 全通道分析，能力在 Web「Graph View」中查看：
 
-| 能力 | 命令 |
-|------|------|
-| 统一服务拓扑 | `topology` |
-| 跨服务变更影响 | `impact --view-id <id> --service <member-id>` |
-| 全通道流程追踪 | `flow --view-id <id> --service <member-id> --entry-id <entry-id>` |
-| 跨服务实体对齐 | Web/API Graph View |
-| 服务发现+健康检查 | `discover` / `check` |
+| 能力 |
+|------|
+| 统一服务拓扑 |
+| 跨服务变更影响 |
+| 全通道流程追踪 |
+| 跨服务实体对齐 |
+| 服务发现+健康检查 |
+
+命令行用法见 [CLI 命令参考](docs/cli.md#多仓微服务)。
 
 ### 3. Evolution Engine — 代码演进追踪
 
@@ -79,44 +71,31 @@ Windows 用户请参考 [Windows (PowerShell) 安装与启动](INSTALL.md#window
 
 ## 能力矩阵（17 维 × 5 角色）
 
-| # | 能力 | 产品 | 架构 | 开发 | 测试 | 运维 | 命令 |
-|---|------|:---:|:---:|:---:|:---:|:---:|------|
-| 1 | API 契约 | x | x | x | x | | `knowledge --snapshot-id <id> -s api` |
-| 2 | ADR 生成与导出 | x | x | x | | | `adr gen --commit HEAD` / `adr export <draft-id>` |
-| 3 | 模块拓扑 | | x | x | | | `knowledge --snapshot-id <id> -s modules` |
-| 4 | 核心实体 | | x | x | | | `knowledge --snapshot-id <id> -s entities` |
-| 5 | 分层违规 | | x | | | | `knowledge --snapshot-id <id> -s layers`；Web「分层违规」分区内可视化增删分层、勾选依赖方向、行内允许/加入基线/查看源码 |
-| 6 | 配置消费图 | | | | | x | `knowledge --snapshot-id <id> -s config` |
-| 7 | 外部依赖清单（代码 + 配置 + 构建清单） | | x | | | x | `knowledge --snapshot-id <id> -s deps` |
-| 8 | 权限模型 | | x | | | x | `knowledge --snapshot-id <id> -s auth` |
-| 9 | 热力图 | | x | x | | | `knowledge --snapshot-id <id> -s heatmap` |
-| 10 | 错误目录 | | | | x | x | `knowledge --snapshot-id <id> -s errors --llm` |
-| 11 | 状态机 | x | | | x | | `knowledge --snapshot-id <id> -s states --llm` |
-| 12 | 统一服务拓扑 | | x | x | | x | `topology` |
-| 13 | 跨仓变更影响 | | x | x | x | | `impact --view-id <id> --service <member-id>` |
-| 14 | 全通道流程追踪 | | x | x | x | x | `flow --view-id <id> --service <member-id> --entry-id <entry-id>` |
-| 15 | 跨服务实体对齐 | | x | x | | | Web/API Graph View |
-| 16 | 服务发现+健康检查 | | | | | x | `discover` / `check` |
-| 17 | 公开接口契约 (SDK/Library，非 HTTP 面) | x | x | x | x | | `knowledge --snapshot-id <id> -s interface` / `interface-contract` |
+| # | 能力 | 产品 | 架构 | 开发 | 测试 | 运维 |
+|---|------|:---:|:---:|:---:|:---:|:---:|
+| 1 | API 契约 | x | x | x | x | |
+| 2 | ADR 生成与导出 | x | x | x | | |
+| 3 | 模块拓扑 | | x | x | | |
+| 4 | 核心实体 | | x | x | | |
+| 5 | 分层违规 | | x | | | |
+| 6 | 配置消费图 | | | | | x |
+| 7 | 外部依赖清单（代码 + 配置 + 构建清单） | | x | | | x |
+| 8 | 权限模型 | | x | | | x |
+| 9 | 热力图 | | x | x | | |
+| 10 | 错误目录 | | | | x | x |
+| 11 | 状态机 | x | | | x | |
+| 12 | 统一服务拓扑 | | x | x | | x |
+| 13 | 跨仓变更影响 | | x | x | x | |
+| 14 | 全通道流程追踪 | | x | x | x | x |
+| 15 | 跨服务实体对齐 | | x | x | | |
+| 16 | 服务发现+健康检查 | | | | | x |
+| 17 | 公开接口契约 (SDK/Library，非 HTTP 面) | x | x | x | x | |
 
-## CLI 命令总览
+各能力对应的 CLI 命令见 [CLI 命令参考](docs/cli.md#能力与命令对应)。
 
-```bash
-# 单仓知识提取（针对已发布快照）
-codeevolution knowledge --snapshot-id <snapshot-id> [-s <section>]
+## 命令行
 
-# 多仓微服务
-codeevolution register -n <name> -r <path> [-r <path> ...]  # 注册单仓或多仓逻辑服务
-codeevolution discover -d <dir>               # 扫描目录发现 git 仓库
-codeevolution check                           # 所有服务健康检查
-codeevolution topology --view-id <view-id>    # 统一服务拓扑
-codeevolution impact --view-id <view-id> --service <member-id>
-codeevolution flow --view-id <view-id> --service <member-id> --entry-id <entry-id>
-
-# 其他
-codeevolution serve --transport stdio         # 启动快照 MCP Server
-codeevolution web                             # 启动 Web 控制台 (:8765)
-```
+日常操作在 Web 面板完成。脚本、批量和 MCP 集成所需的命令行用法见 [CLI 命令参考](docs/cli.md)。
 
 ## 技术栈
 
