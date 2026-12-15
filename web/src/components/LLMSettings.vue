@@ -3,11 +3,11 @@
     <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="llm-settings-title">
       <header>
         <div><h2 id="llm-settings-title">{{ t('LLM 设置') }}</h2><p>{{ t('用于代码问答、AI 解释和 Phase 3 知识抽取。') }}</p></div>
-        <button type="button" :aria-label="t('关闭 LLM 设置')" @click="$emit('close')">×</button>
+        <button ref="closeButton" type="button" :aria-label="t('关闭 LLM 设置')" @click="$emit('close')">×</button>
       </header>
 
       <UiState v-if="error" kind="error" :title="t('配置操作失败')" :message="error" />
-      <div v-if="loading" class="loading">{{ t('正在读取配置...') }}</div>
+      <div v-if="loading" class="loading" role="status">{{ t('正在读取配置...') }}</div>
       <form v-else @submit.prevent="save">
         <div v-if="settings.environment_override" class="environment-notice">
           {{ t('当前由环境变量配置并优先生效。页面配置可以保存，但需移除环境变量并重启服务后才会启用。') }}
@@ -115,6 +115,7 @@
 import UiState from './UiState.vue'
 import { t } from '../i18n.js'
 import { fetchAcpProviders, withCurrentProvider } from '../lib/acpProviders.js'
+import { errorMessage } from '../api/errors.js'
 
 export default {
   name: 'LLMSettings',
@@ -151,20 +152,39 @@ export default {
     sourceLabel() { return this.settings.source === 'environment' ? t('环境变量') : t('页面配置') },
   },
   watch: {
-    open(value) { if (value) this.load() },
+    open(value) {
+      if (value) {
+        this._previousFocus = typeof document !== 'undefined' ? document.activeElement : null
+        this.load()
+        this.$nextTick(() => this.$refs.closeButton?.focus())
+      } else {
+        this.restoreFocus()
+      }
+    },
   },
   mounted() { window.addEventListener('keydown', this.onKeydown); if (this.open) this.load() },
-  beforeUnmount() { window.removeEventListener('keydown', this.onKeydown) },
+  beforeUnmount() {
+    window.removeEventListener('keydown', this.onKeydown)
+    this.restoreFocus()
+  },
   methods: {
     t,
+    restoreFocus() {
+      const target = this._previousFocus
+      this._previousFocus = null
+      if (target?.focus && target !== document.body && target.isConnected) this.$nextTick(() => target.focus())
+    },
     onKeydown(event) { if (event.key === 'Escape' && this.open) this.$emit('close') },
     async load() {
+      const token = (this._loadToken || 0) + 1
+      this._loadToken = token
       this.loading = true; this.error = ''; this.success = ''
       try {
         const [settings, providers] = await Promise.all([
           this.$api.get('/api/llm-config'),
           fetchAcpProviders(this.$api),
         ])
+        if (token !== this._loadToken) return
         this.settings = settings
         this.acpProviders = withCurrentProvider(providers, settings.acp_provider)
         const toNum = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null
@@ -184,8 +204,12 @@ export default {
           acp_timeout_seconds: toNum(this.settings.acp_timeout_seconds) || 300,
           acp_idle_timeout_seconds: toNum(this.settings.acp_idle_timeout_seconds) || 300,
         }
-      } catch (error) { this.error = error.message || t('读取配置失败') }
-      finally { this.loading = false }
+      } catch (error) {
+        if (token !== this._loadToken) return
+        this.error = errorMessage(error, t('读取配置失败'))
+      } finally {
+        if (token === this._loadToken) this.loading = false
+      }
     },
     async save() {
       this.saving = true; this.error = ''; this.success = ''
@@ -198,19 +222,24 @@ export default {
           acp_idle_timeout_seconds: this.form.acp_idle_timeout_seconds || 300,
         }
         await this.$api.request('/api/llm-config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-        this.success = t('配置已安全保存')
-        await this.load()
+        this.form.api_key = ''
         this.success = t('配置已安全保存')
         this.$emit('saved')
-      } catch (error) { this.error = error.message || t('保存配置失败') }
+        try {
+          this.settings = await this.$api.get('/api/llm-config')
+        } catch {
+          this.success = t('已保存，但刷新配置失败，请重新打开设置查看。')
+        }
+      } catch (error) { this.error = errorMessage(error, t('保存配置失败')) }
       finally { this.saving = false }
     },
     async testConnection() {
       this.testing = true; this.error = ''; this.success = ''
       try {
         const result = await this.$api.request('/api/llm-config/test', { method: 'POST' })
-        this.success = `${result.message} · ${result.model || result.provider || ''}`
-      } catch (error) { this.error = error.message || t('连接测试失败') }
+        const detail = [result?.message, result?.model || result?.provider].filter(Boolean).join(' · ')
+        this.success = detail || t('连接测试通过')
+      } catch (error) { this.error = errorMessage(error, t('连接测试失败')) }
       finally { this.testing = false }
     },
     async clearConfig() {
@@ -221,7 +250,7 @@ export default {
         await this.load()
         this.success = t('页面配置已清除')
         this.$emit('saved')
-      } catch (error) { this.error = error.message || t('清除配置失败') }
+      } catch (error) { this.error = errorMessage(error, t('清除配置失败')) }
     },
   },
 }

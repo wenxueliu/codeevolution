@@ -5,7 +5,7 @@
         <div><h1>{{ t('知识中心') }}</h1><p>{{ t('选择一个已发布的项目 Snapshot，查看该项目的结构知识。') }}</p></div>
         <router-link class="secondary" :to="{ name: 'snapshots' }">{{ t('管理 Snapshots') }}</router-link>
       </div>
-      <UiState v-if="catalogError" kind="error" :title="t('项目知识目录加载失败')" :message="catalogError.message" :action-label="t('重试')" @action="loadCatalog" />
+      <UiState v-if="catalogError" kind="error" :title="t('项目知识目录加载失败')" :message="errorText(catalogError)" :action-label="t('重试')" @action="loadCatalog" />
       <UiState v-else-if="catalogLoading" kind="loading" :title="t('正在加载项目知识目录')" />
       <section v-else-if="projectCatalog.length" class="project-list" data-testid="knowledge-projects">
         <article v-for="project in projectCatalog" :key="project.member_id" class="project-card" data-testid="knowledge-project">
@@ -23,7 +23,7 @@
     </template>
 
     <template v-else>
-    <UiState v-if="error" kind="error" :title="t('知识提取失败')" :message="error.message" :action-label="t('重试')" :dismiss-label="t('关闭')" @action="load(false)" @dismiss="error = null" />
+    <UiState v-if="error" kind="error" :title="t('知识提取失败')" :message="errorText(error)" :action-label="t('重试')" :dismiss-label="t('关闭')" @action="load(false)" @dismiss="error = null" />
     <UiState v-if="loading" kind="loading" :title="t('正在从 CodeGraph 提取结构知识')" :message="t('大型仓库可能需要等待片刻，完成前可以继续浏览当前结果。')" />
 
     <div v-if="snapshotId" class="page-header">
@@ -47,7 +47,7 @@
     <div class="notice" v-if="snapshotId && !llmLoaded && !llmJobActive">
       {{ t('错误目录和状态机需要 LLM，可通过页面顶部“LLM 设置”配置，仅在点击抽取时调用。') }}
     </div>
-    <div class="llm-error" v-if="snapshotId && llmJob?.status === 'failed'">
+    <div class="llm-error" role="alert" v-if="snapshotId && llmJob?.status === 'failed'">
       {{ t('LLM 知识抽取失败') }}：{{ llmJob.error_message || t('未知错误') }}
     </div>
 
@@ -85,6 +85,7 @@
         <template v-if="activeSection === 'terms'">
           <div class="terms-toolbar"><span>{{ t('术语已在分析发布后自动生成，并按可信度降序排列。') }}</span><router-link class="secondary sm" :to="{ name: 'terms', query: { snapshot_id: snapshotId } }">{{ t('打开术语审核') }}</router-link></div>
           <div v-if="termsLoading" class="empty-semantic"><p>{{ t('正在加载术语') }}</p></div>
+          <UiState v-else-if="termsError" kind="error" :title="t('加载术语失败')" :message="termsError" :action-label="t('重试')" @action="loadTerms" />
           <div v-else-if="terms.length" class="table-wrap"><table><thead><tr><th>#</th><th>{{ t('规范名') }}</th><th>{{ t('类型') }}</th><th>{{ t('可信度') }}</th><th>{{ t('状态') }}</th><th>{{ t('证据') }}</th></tr></thead><tbody><tr v-for="term in terms" :key="term.id"><td>{{ term.rank || '-' }}</td><td><b>{{ term.canonical_name }}</b><small v-if="term.aliases?.length">{{ term.aliases.join(', ') }}</small></td><td><code>{{ termTypeLabel(term.term_type) }}</code></td><td><span class="term-score">{{ Math.round(Number(term.confidence_score || 0) * 100) }}%</span><small>{{ termConfidenceBandLabel(term.confidence_band) }}</small></td><td><span class="term-status" :class="term.status">{{ termStatusLabel(term.status) }}</span></td><td>{{ term.evidence_ids?.length || term.evidence_count || 0 }}</td></tr></tbody></table></div>
           <div v-else class="empty-semantic"><p>{{ t('当前 Snapshot 尚未生成术语。') }}</p></div>
         </template>
@@ -107,7 +108,7 @@
             <label class="prompt-field"><span class="prompt-field-heading"><span>{{ t('节点聚合模板') }}</span><button class="link-button" type="button" :disabled="promptSaving || !promptDefaults.aggregate" @click="restorePromptTemplate('aggregate')">{{ t('恢复默认') }}</button></span><textarea v-model="promptTemplates.aggregate" rows="10"></textarea></label>
             <p class="prompt-hint">{{ t('可用变量：{qualified_name}、{source}、{local_explanation}、{children_explanations}、{guidance} 等；JSON 输出约束不可删除。') }}</p>
             <div class="api-prompt-actions"><button class="secondary sm" :disabled="promptSaving || !promptReady" @click="savePrompt">{{ promptSaving ? t('保存中...') : t('保存提示词') }}</button><button class="primary sm" :disabled="promptSaving || batchActive || !promptReady" @click="saveAndApplyBatch">{{ batchActive ? t('批量任务进行中') : t('保存并应用到全部端点') }}</button><button class="secondary sm" data-testid="explanation-refresh-stale" :disabled="promptSaving || batchActive || !explanationStatusSummary.stale" @click="refreshStaleBatch">{{ t('刷新过期端点（{count}）', { count: explanationStatusSummary.stale }) }}</button><button class="secondary sm" data-testid="explanation-export" :disabled="exporting || !snapshotId" @click="exportApiExplanations">{{ exporting ? t('导出中...') : t('导出 API 契约') }}</button></div>
-            <div v-if="promptError" class="explanation-error">{{ promptError }}</div>
+            <div v-if="promptError" class="explanation-error" role="alert">{{ promptError }}</div>
             <details v-if="promptProfiles.length" class="prompt-history"><summary>{{ t('历史提示词版本（{count}）', { count: promptProfiles.length }) }}</summary><div v-for="profile in promptProfiles" :key="profile.id" class="prompt-history-item"><code>v{{ profile.version }}</code><span>{{ profile.prompt_text }}</span><small>{{ profile.is_current ? t('当前') : '' }}</small></div></details>
           </section>
           <section v-if="batchJob" class="batch-card" data-testid="api-explanation-batch">
@@ -185,7 +186,7 @@
                       </div>
                     </div>
                     <p v-if="explanationState(item).loading" class="muted">{{ t('正在读取解释快照…') }}</p>
-                    <p v-else-if="explanationState(item).error" class="explanation-error">{{ explanationState(item).error }}</p>
+                    <p v-else-if="explanationState(item).error" class="explanation-error" role="alert">{{ explanationState(item).error }}</p>
                     <p v-if="explanationState(item).running" class="explanation-progress">{{ t('正在生成候选快照，当前解释仍可正常查看…') }}</p>
                     <div v-if="explanationState(item).current" class="explanation-current">
                       <div class="explanation-meta">
@@ -368,7 +369,7 @@
                       @click="filterAdrCommitsByStage(option.key)"
                     ><span>{{ option.label }}</span><span class="adr-stage-chip-count">{{ option.count }}</span></button>
                   </div>
-                  <p v-if="adrCommitsError" class="explanation-error" data-testid="adr-commits-error">{{ adrCommitsError }}</p>
+                  <p v-if="adrCommitsError" class="explanation-error" role="alert" data-testid="adr-commits-error">{{ adrCommitsError }}</p>
                   <div v-if="adrBacktestNotice && adrBacktestNotice.source === 'commit'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-commit-backtest-notice">
                     <span>{{ adrBacktestNotice.text }}</span>
                     <button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button>
@@ -516,13 +517,13 @@
                 <button v-if="adrSourceKind === 'history'" class="primary" :disabled="adrSubmitting || adrBatchActive" data-testid="adr-history-submit" @click="submitAdrHistory">{{ adrSubmitting ? t('提交中...') : t('按历史批量生成') }}</button>
                 <button v-else class="primary" :disabled="adrSubmitting || adrActiveGeneration" data-testid="adr-generate-submit" @click="submitAdrGeneration">{{ adrSubmitting || adrActiveGeneration ? t('生成中...') : t('生成') }}</button>
               </div>
-              <p v-if="adrError" class="explanation-error" data-testid="adr-generation-error">{{ adrError }}</p>
+              <p v-if="adrError" class="explanation-error" role="alert" data-testid="adr-generation-error">{{ adrError }}</p>
               <div class="llm-progress" v-if="adrActiveGeneration" data-testid="adr-generation-progress">
                 <div class="llm-progress-heading"><span>{{ t('ADR 生成中') }}</span><strong>{{ adrGeneration.progress || 0 }}%</strong></div>
                 <div class="llm-progress-track"><span :style="{ width: `${adrGeneration.progress || 0}%` }"></span></div>
                 <p>{{ t('状态：{status}', { status: adrGenerationStatusText(adrGeneration.status) }) }} · {{ t('当前阶段：{stage}', { stage: adrStageText(adrGeneration.stage) }) }}</p>
               </div>
-              <div class="llm-error" v-if="adrGeneration?.status === 'failed'" data-testid="adr-generation-failed">
+              <div class="llm-error" role="alert" v-if="adrGeneration?.status === 'failed'" data-testid="adr-generation-failed">
                 {{ t('ADR 生成失败') }}：{{ adrGeneration.error_message || t('未知错误') }}
               </div>
               <div class="notice" v-if="adrGeneration?.status === 'skipped'" data-testid="adr-generation-skipped">
@@ -542,7 +543,7 @@
                 <p v-if="adrBatchNote" class="adr-batch-note">{{ adrBatchNote }}</p>
               </div>
               <p v-if="adrExportState.path" class="adr-success" data-testid="adr-export-result">{{ t('已导出到 {path}', { path: adrExportState.path }) }}</p>
-              <p v-if="adrExportState.error" class="explanation-error">{{ t('导出失败') }}：{{ adrExportState.error }}</p>
+              <p v-if="adrExportState.error" class="explanation-error" role="alert">{{ t('导出失败') }}：{{ adrExportState.error }}</p>
             </section>
 
             <section v-if="adrOtherDrafts.length || adrDraftsError" class="adr-card" data-testid="adr-other-drafts">
@@ -556,7 +557,7 @@
                   <button class="secondary sm" :disabled="adrDraftsLoading" @click="loadAdrDrafts">{{ adrDraftsLoading ? t('加载中...') : t('刷新') }}</button>
                 </div>
               </div>
-              <p v-if="adrDraftsError" class="explanation-error">{{ adrDraftsError }}</p>
+              <p v-if="adrDraftsError" class="explanation-error" role="alert">{{ adrDraftsError }}</p>
               <div v-if="adrBacktestNotice && adrBacktestNotice.source === 'draft'" :class="`adr-backtest-notice ${adrBacktestNotice.tone}`" role="status" data-testid="adr-draft-backtest-notice">
                 <span>{{ adrBacktestNotice.text }}</span>
                 <button v-if="adrBacktestNotice.draftId" class="link-button" type="button" @click="openAdrDraft({ id: adrBacktestNotice.draftId })">{{ t('查看草稿') }}</button>
@@ -619,7 +620,7 @@
                   <button class="secondary sm" type="button" @click="closeAdrDetail">{{ t('关闭') }}</button>
                 </div>
                 <p v-if="adrDetailLoading" class="muted">{{ t('正在加载 ADR 草稿详情...') }}</p>
-                <p v-else-if="adrDetailError" class="explanation-error">{{ adrDetailError }}</p>
+                <p v-else-if="adrDetailError" class="explanation-error" role="alert">{{ adrDetailError }}</p>
                 <template v-else-if="adrDetail">
                   <div class="adr-detail-meta">
                     <span>{{ t('状态：{status}', { status: adrDraftStatusText(adrDetail.draft?.status) }) }}</span>
@@ -647,7 +648,7 @@
                       <button class="secondary sm" type="button" :disabled="adrEditSaving" data-testid="adr-edit-cancel" @click="cancelAdrEdit">{{ t('取消') }}</button>
                     </div>
                     <p class="prompt-hint">{{ t('保存后成为新版本，审批状态重置为待审批，回测结果失效。') }}</p>
-                    <p v-if="adrEditError" class="explanation-error" data-testid="adr-edit-error">{{ adrEditError }}</p>
+                    <p v-if="adrEditError" class="explanation-error" role="alert" data-testid="adr-edit-error">{{ adrEditError }}</p>
                   </section>
                   <pre v-else class="adr-markdown">{{ adrDetail.draft?.markdown || '' }}</pre>
 
@@ -677,7 +678,7 @@
                       <button v-if="adrBacktestNotice.agentFallback" class="link-button" type="button" data-testid="adr-agent-fallback" @click="fallbackAdrAgentToPrompt">{{ t('改用提示词回测') }}</button>
                       <pre v-if="adrBacktestNotice.agentLogVisible" class="adr-agent-log" data-testid="adr-agent-log">{{ adrBacktestNotice.agentLog || t('暂无日志') }}</pre>
                     </div>
-                    <p v-if="adrBacktestError" class="explanation-error">{{ adrBacktestError }}</p>
+                    <p v-if="adrBacktestError" class="explanation-error" role="alert">{{ adrBacktestError }}</p>
                     <template v-if="adrDetail.backtest">
                       <p class="adr-backtest-verdict">
                         <span class="adr-backtest-summary" :class="adrBacktestVerdictKey(adrDetail.backtest.verdict)">{{ adrBacktestVerdictText(adrDetail.backtest.verdict) }}</span>
@@ -685,7 +686,7 @@
                         <span v-if="adrBacktestStatusText(adrDetail.backtest.status)">{{ adrBacktestStatusText(adrDetail.backtest.status) }}</span>
                       </p>
                       <div class="adr-confidence-track"><span :style="{ width: `${adrBacktestConfidencePercent(adrDetail.backtest)}%` }"></span></div>
-                      <p v-if="adrDetail.backtest.error_message" class="explanation-error">{{ adrDetail.backtest.error_message }}</p>
+                      <p v-if="adrDetail.backtest.error_message" class="explanation-error" role="alert">{{ adrDetail.backtest.error_message }}</p>
                       <template v-if="(adrDetail.backtest.reasons || []).length">
                         <h6>{{ t('回测理由') }}</h6>
                         <ul class="adr-reasons"><li v-for="(reason, index) in adrDetail.backtest.reasons" :key="index">{{ reason }}</li></ul>
@@ -732,7 +733,7 @@
                       <button class="secondary sm danger" type="button" :disabled="adrReviewing || adrDetail.draft?.review_status === 'rejected'" data-testid="adr-review-reject" @click="submitAdrReview('reject')">{{ adrReviewing ? t('提交中...') : t('驳回') }}</button>
                     </div>
                     <p v-if="adrReviewNotice" class="adr-success">{{ adrReviewNotice }}</p>
-                    <p v-if="adrReviewError" class="explanation-error">{{ adrReviewError }}</p>
+                    <p v-if="adrReviewError" class="explanation-error" role="alert">{{ adrReviewError }}</p>
                     <p class="prompt-hint">{{ t('草稿需审批通过后才能导出到仓库 docs/adr。') }}</p>
                   </section>
 
@@ -805,7 +806,7 @@
                   <button class="secondary sm" :disabled="adrPromptSaving || !adrPromptIsCustom" @click="resetAdrPrompt">{{ t('恢复默认') }}</button>
                 </div>
                 <p v-if="adrPromptNotice" class="adr-success">{{ adrPromptNotice }}</p>
-                <p v-if="adrPromptError" class="explanation-error">{{ adrPromptError }}</p>
+                <p v-if="adrPromptError" class="explanation-error" role="alert">{{ adrPromptError }}</p>
                 <details class="adr-agent-settings" data-testid="adr-agent-settings">
                   <summary>{{ t('回测 Agent') }}</summary>
                   <div class="adr-agent-settings-body">
@@ -848,7 +849,7 @@
                       <button class="secondary sm" type="button" :disabled="adrAgentSettingsSaving" data-testid="adr-agent-save" @click="saveAdrAgentSettings">{{ adrAgentSettingsSaving ? t('保存中...') : t('保存 Agent 设置') }}</button>
                     </div>
                     <p v-if="adrAgentSettingsNotice" class="adr-success" data-testid="adr-agent-settings-notice">{{ adrAgentSettingsNotice }}</p>
-                    <p v-if="adrAgentSettingsError" class="explanation-error" data-testid="adr-agent-settings-error">{{ adrAgentSettingsError }}</p>
+                    <p v-if="adrAgentSettingsError" class="explanation-error" role="alert" data-testid="adr-agent-settings-error">{{ adrAgentSettingsError }}</p>
                   </div>
                 </details>
               </div>
@@ -877,7 +878,7 @@
                   <button class="secondary sm" :disabled="adrTemplateSaving || !adrTemplateIsCustom" data-testid="adr-template-reset" @click="resetAdrTemplate">{{ t('恢复默认') }}</button>
                 </div>
                 <p v-if="adrTemplateNotice" class="adr-success">{{ adrTemplateNotice }}</p>
-                <p v-if="adrTemplateError" class="explanation-error">{{ adrTemplateError }}</p>
+                <p v-if="adrTemplateError" class="explanation-error" role="alert">{{ adrTemplateError }}</p>
               </div>
             </details>
           </section>
@@ -948,7 +949,7 @@
             <div class="llm-progress-track"><span :style="{ width: `${taxonomyProgress}%` }"></span></div>
             <p>{{ t('当前阶段：{stage}', { stage: taxonomyStage }) }}</p>
           </div>
-          <div class="llm-error" v-if="taxonomyJob?.status === 'failed'">
+          <div class="llm-error" role="alert" v-if="taxonomyJob?.status === 'failed'">
             {{ t('LLM 业务分类失败') }}：{{ taxonomyJob.error_message || t('未知错误') }}
           </div>
           <div class="llm-note" v-if="taxonomyMeta">
@@ -1276,7 +1277,7 @@
             <textarea v-model="endpointPromptEditor.value" data-testid="endpoint-prompt-textarea" rows="12" maxlength="5000"></textarea>
           </label>
           <p class="prompt-hint">{{ t('仅本次端点生成使用，不会修改 Snapshot 级提示词或历史解释快照。') }}</p>
-          <p v-if="endpointPromptEditor.error" class="explanation-error">{{ endpointPromptEditor.error }}</p>
+          <p v-if="endpointPromptEditor.error" class="explanation-error" role="alert">{{ endpointPromptEditor.error }}</p>
         </div>
         <footer class="endpoint-prompt-actions">
           <button class="secondary" type="button" @click="closeEndpointPrompt">{{ t('取消') }}</button>
@@ -1330,6 +1331,7 @@ import InterfacePolicy from '../components/InterfacePolicy.vue'
 import RuleMap from '../components/RuleMap.vue'
 import TopologyGraph from '../components/TopologyGraph.vue'
 import { locale, t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 import { fetchAcpProviders, withCurrentProvider } from '../lib/acpProviders.js'
 
 function snapshotIdFromRoute(route) {
@@ -1402,7 +1404,7 @@ export default {
     const snapshotId = snapshotIdFromRoute(this.$route)
     return {
       snapshotId,
-      report: null, terms: [], termsLoading: false, activeSection: 'api_contract', llmLoaded: false,
+      report: null, terms: [], termsLoading: false, termsError: '', activeSection: 'api_contract', llmLoaded: false,
       llmJob: null, llmPollTimer: null,
       taxonomyJob: null, taxonomyPollTimer: null,
       expandedModules: new Set(), moduleEvidence: {}, evidenceLoading: {},
@@ -1924,6 +1926,11 @@ export default {
         this.llmLoaded = false
         this.llmJob = null
         this.clearLlmPoll()
+        this.clearTaxonomyPoll()
+        for (const timer of Object.values(this.explanationPollTimers)) clearTimeout(timer)
+        this.explanationPollTimers = {}
+        this.taxonomyJob = null
+        this.termsError = ''
         this.promptText = DEFAULT_ENDPOINT_GUIDANCE; this.promptDefaults = { ...DEFAULT_PROMPT_TEMPLATES }; this.promptTemplates = { ...DEFAULT_PROMPT_TEMPLATES }; this.promptCurrent = null; this.promptProfiles = []; this.promptError = ''
         this.batchJob = null; this.clearBatchPoll()
         this.clearAdrPoll(); this.clearAdrBatchPoll(); this.clearAdrCommitPoll()
@@ -1964,6 +1971,7 @@ export default {
     },
   },
   async created() {
+    this._disposed = false
     if (this.snapshotId) {
       await this.load(false)
     } else {
@@ -1971,6 +1979,7 @@ export default {
     }
   },
   beforeUnmount() {
+    this._disposed = true
     this.clearLlmPoll()
     this.clearTaxonomyPoll()
     this.clearBatchPoll()
@@ -2035,8 +2044,16 @@ export default {
       return parts.length ? parts.join(' · ') : '-'
     },
     // ── ADR workbench: generation, drafts, prompts ──
+    apiError(err, fallbackKey) {
+      return errorMessage(err, this.t(fallbackKey))
+    },
     adrErrorMessage(err, fallbackKey) {
-      return (err?.body && (err.body.detail || err.body.message)) || err?.message || this.t(fallbackKey)
+      return this.apiError(err, fallbackKey)
+    },
+    errorText(error) { return errorMessage(error) },
+    shouldStopPolling(err) {
+      const status = Number(err?.status || 0)
+      return status >= 400 && status < 500 && status !== 408 && status !== 429
     },
     adrSourceKindLabel(kind) {
       const labels = { commit: '提交', file: '文件', text: '一句话', history: '历史' }
@@ -2942,6 +2959,7 @@ export default {
     },
     scheduleAdrPoll() {
       this.clearAdrPoll()
+      if (this._disposed) return
       this.adrPollTimer = setTimeout(() => this.refreshAdrGeneration(), 1200)
     },
     clearAdrPoll() {
@@ -2964,11 +2982,12 @@ export default {
         }
       } catch (err) {
         this.adrError = this.adrErrorMessage(err, '读取 ADR 生成状态失败')
-        if (this.adrActiveGeneration) this.scheduleAdrPoll()
+        if (this.adrActiveGeneration && !this.shouldStopPolling(err)) this.scheduleAdrPoll()
       }
     },
     scheduleAdrBatchPoll() {
       this.clearAdrBatchPoll()
+      if (this._disposed) return
       this.adrBatchPollTimer = setTimeout(() => this.refreshAdrBatch(), 1500)
     },
     clearAdrBatchPoll() {
@@ -3005,6 +3024,7 @@ export default {
       this.clearAdrCommitPoll()
       if (!this.adrHasActiveCommits) return
       if (this.adrActiveGeneration || this.adrBatchActive) return
+      if (this._disposed) return
       this.adrCommitPollTimer = setTimeout(() => this.refreshAdrCommitPoll(), 2500)
     },
     async refreshAdrCommitPoll() {
@@ -3252,6 +3272,7 @@ export default {
     },
     scheduleAdrAgentPoll() {
       this.clearAdrAgentPoll()
+      if (this._disposed) return
       this.adrAgentPollTimer = setTimeout(() => this.refreshAdrAgentRun(), 1500)
     },
     clearAdrAgentPoll() {
@@ -3292,7 +3313,7 @@ export default {
             tone: 'warn',
             text: this.t('读取回测状态失败：{message}', { message: this.adrErrorMessage(err, '读取回测状态失败') }),
           }
-          this.scheduleAdrAgentPoll()
+          if (!this.shouldStopPolling(err)) this.scheduleAdrAgentPoll()
         } else {
           this.adrBacktestNotice = {
             ...(this.adrBacktestNotice || {}),
@@ -3618,11 +3639,12 @@ export default {
     async loadTerms() {
       if (!this.snapshotId) return
       this.termsLoading = true
+      this.termsError = ''
       try {
         const data = await this.$api.get('/api/terms', { snapshot_id: this.snapshotId, limit: 500 })
         this.terms = data.terms || []
-      } catch {
-        this.terms = []
+      } catch (error) {
+        this.termsError = errorMessage(error, this.t('加载术语失败'))
       } finally {
         this.termsLoading = false
       }
@@ -3639,7 +3661,7 @@ export default {
       } catch (err) {
         this.promptDefaults = { ...DEFAULT_PROMPT_TEMPLATES }
         this.promptTemplates = { ...DEFAULT_PROMPT_TEMPLATES }
-        this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('读取提示词失败')
+        this.promptError = this.apiError(err, '读取提示词失败')
       }
     },
     mergePromptTemplates(defaults, overrides) {
@@ -3659,7 +3681,7 @@ export default {
         const data = await this.$api.request('/api/api-explanation-prompts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repository_snapshot_id: this.snapshotId, prompt_text: this.promptText, templates: this.promptTemplates }) })
         this.promptCurrent = data.profile; this.promptProfiles = [data.profile, ...this.promptProfiles.filter(item => item.id !== data.profile.id)]
         this.promptTemplates = this.mergePromptTemplates(this.promptDefaults, data.profile?.prompt_templates)
-      } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('保存提示词失败') }
+      } catch (err) { this.promptError = this.apiError(err, '保存提示词失败') }
       finally { this.promptSaving = false }
     },
     async saveAndApplyBatch() {
@@ -3674,7 +3696,7 @@ export default {
         const response = await this.$api.request('/api/api-explanations/batches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repository_snapshot_id: this.snapshotId, prompt_profile_id: prompt.profile.id, mode: 'all', concurrency: 2 }) })
         this.batchJob = response?.batch || response
         if (this.batchActive) this.scheduleBatchPoll()
-      } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('创建批量任务失败') }
+      } catch (err) { this.promptError = this.apiError(err, '创建批量任务失败') }
       finally { this.promptSaving = false }
     },
     async refreshStaleBatch() {
@@ -3686,7 +3708,7 @@ export default {
         const response = await this.$api.request('/api/api-explanations/batches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repository_snapshot_id: this.snapshotId, prompt_profile_id: this.promptCurrent?.id || '', mode: 'stale', concurrency: 2 }) })
         this.batchJob = response?.batch || response
         if (this.batchActive) this.scheduleBatchPoll()
-      } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('创建批量任务失败') }
+      } catch (err) { this.promptError = this.apiError(err, '创建批量任务失败') }
       finally { this.promptSaving = false }
     },
     async exportApiExplanations() {
@@ -3699,7 +3721,7 @@ export default {
         const link = document.createElement('a')
         link.href = url; link.download = `api-explanations-${this.snapshotId}.json`
         link.click(); URL.revokeObjectURL(url)
-      } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('导出 API 契约失败') }
+      } catch (err) { this.promptError = this.apiError(err, '导出 API 契约失败') }
       finally { this.exporting = false }
     },
     async exportInterfaceContract() {
@@ -3712,7 +3734,7 @@ export default {
         const link = document.createElement('a')
         link.href = url; link.download = `interface-contract-${this.snapshotId}.json`
         link.click(); URL.revokeObjectURL(url)
-      } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('导出公开接口契约失败') }
+      } catch (err) { this.promptError = this.apiError(err, '导出公开接口契约失败') }
       finally { this.exporting = false }
     },
     async loadBatchStatus() {
@@ -3739,7 +3761,7 @@ export default {
         /* Status projection is optional; keep the table usable if it fails. */
       } finally { this.explanationStatusLoading = false }
     },
-    scheduleBatchPoll() { this.clearBatchPoll(); this.batchPollTimer = setTimeout(() => this.refreshBatchStatus(), 1200) },
+    scheduleBatchPoll() { if (this._disposed) return; this.clearBatchPoll(); this.batchPollTimer = setTimeout(() => this.refreshBatchStatus(), 1200) },
     clearBatchPoll() { if (this.batchPollTimer) clearTimeout(this.batchPollTimer); this.batchPollTimer = null },
     async refreshBatchStatus() {
       this.batchPollTimer = null
@@ -3751,11 +3773,11 @@ export default {
     },
     async cancelBatch() {
       if (!this.batchJob?.id || !window.confirm(this.t('确定取消当前批量任务吗？'))) return
-      try { const data = await this.$api.request(`/api/api-explanations/batches/${encodeURIComponent(this.batchJob.id)}/cancel`, { method: 'POST' }); this.batchJob = data?.batch || data; if (this.batchActive) this.scheduleBatchPoll() } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('取消任务失败') }
+      try { const data = await this.$api.request(`/api/api-explanations/batches/${encodeURIComponent(this.batchJob.id)}/cancel`, { method: 'POST' }); this.batchJob = data?.batch || data; if (this.batchActive) this.scheduleBatchPoll() } catch (err) { this.promptError = this.apiError(err, '取消任务失败') }
     },
     async retryBatch() {
       if (!this.batchJob?.id) return
-      try { const data = await this.$api.request(`/api/api-explanations/batches/${encodeURIComponent(this.batchJob.id)}/retry-failed`, { method: 'POST' }); this.batchJob = data?.batch || data; this.scheduleBatchPoll() } catch (err) { this.promptError = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('重试失败端点失败') }
+      try { const data = await this.$api.request(`/api/api-explanations/batches/${encodeURIComponent(this.batchJob.id)}/retry-failed`, { method: 'POST' }); this.batchJob = data?.batch || data; this.scheduleBatchPoll() } catch (err) { this.promptError = this.apiError(err, '重试失败端点失败') }
     },
     promptVersion(profileId) { const profile = this.promptProfiles.find(item => item.id === profileId); return profile ? `v${profile.version}` : profileId },
     restorePromptTemplate(key) { this.promptTemplates = { ...this.promptTemplates, [key]: this.promptDefaults[key] || '' } },
@@ -3775,7 +3797,7 @@ export default {
         await this.load(true)
         if (this.llmJobActive) this.scheduleLlmPoll()
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('抽取 LLM 知识失败')
+        const detail = this.apiError(err, '抽取 LLM 知识失败')
         this.error = { message: detail }
       }
     },
@@ -3788,6 +3810,7 @@ export default {
     },
     scheduleLlmPoll() {
       this.clearLlmPoll()
+      if (this._disposed) return
       this.llmPollTimer = setTimeout(() => this.refreshLlmStatus(), 1200)
     },
     async refreshLlmStatus() {
@@ -3800,7 +3823,7 @@ export default {
         this.llmLoaded = this.llmJob?.status === 'completed'
         if (this.llmJobActive) this.scheduleLlmPoll()
       } catch (err) {
-        if (this.llmJobActive) this.scheduleLlmPoll()
+        if (this.llmJobActive && !this.shouldStopPolling(err)) this.scheduleLlmPoll()
       }
     },
     isDisabled(value) { return Boolean(value && !Array.isArray(value) && value.note) },
@@ -3850,7 +3873,7 @@ export default {
         for (const file of data?.files || []) byFile[file.path] = file.symbols || []
         this.moduleEvidence = { ...this.moduleEvidence, [moduleId]: { files: data?.files || [], byFile } }
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('加载模块证据失败')
+        const detail = this.apiError(err, '加载模块证据失败')
         this.error = { message: detail }
       } finally {
         const next = { ...this.evidenceLoading }
@@ -3880,7 +3903,7 @@ export default {
         this.taxonomyJob = response?.job || response || null
         this.scheduleTaxonomyPoll()
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('LLM 业务分类失败')
+        const detail = this.apiError(err, 'LLM 业务分类失败')
         this.error = { message: detail }
       }
     },
@@ -3892,7 +3915,7 @@ export default {
         this.taxonomyJob = null
         await this.load(false)
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('恢复目录分类失败')
+        const detail = this.apiError(err, '恢复目录分类失败')
         this.error = { message: detail }
       }
     },
@@ -3902,6 +3925,7 @@ export default {
     },
     scheduleTaxonomyPoll() {
       this.clearTaxonomyPoll()
+      if (this._disposed) return
       this.taxonomyPollTimer = setTimeout(() => this.refreshTaxonomyStatus(), 1200)
     },
     async refreshTaxonomyStatus() {
@@ -3949,7 +3973,7 @@ export default {
       } catch (err) {
         this.interfaceDetailErrors = {
           ...this.interfaceDetailErrors,
-          [key]: (err.body && (err.body.detail || err.body.message)) || err.message || this.t('生成解释失败'),
+          [key]: this.apiError(err, '生成解释失败'),
         }
       } finally {
         this.interfaceExplaining = { ...this.interfaceExplaining, [key]: false }
@@ -3975,7 +3999,7 @@ export default {
       } catch (err) {
         this.interfaceDetailErrors = {
           ...this.interfaceDetailErrors,
-          [key]: (err.body && (err.body.detail || err.body.message)) || err.message || this.t('加载公开接口详情失败'),
+          [key]: this.apiError(err, '加载公开接口详情失败'),
         }
       } finally {
         this.interfaceDetailLoading = { ...this.interfaceDetailLoading, [key]: false }
@@ -4027,7 +4051,7 @@ export default {
         if (running) this.scheduleExplanationPoll(item)
         else if (wasRunning) await this.loadExplanationStatuses()
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('读取解释失败')
+        const detail = this.apiError(err, '读取解释失败')
         this.setExplanationState(item, { loading: false, error: detail })
         if (quiet && this.explanationState(item).running) this.scheduleExplanationPoll(item)
       }
@@ -4084,13 +4108,14 @@ export default {
         if (['completed', 'partial', 'failed'].includes(snapshot?.status)) await this.loadEndpointExplanation(item, { quiet: true })
         else this.scheduleExplanationPoll(item)
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('生成解释失败')
+        const detail = this.apiError(err, '生成解释失败')
         this.setExplanationState(item, { running: false, status: 'failed', error: detail })
       }
     },
     scheduleExplanationPoll(item) {
       const key = this.explanationKey(item)
       this.clearExplanationPoll(item)
+      if (this._disposed) return
       this.explanationPollTimers[key] = setTimeout(async () => { await this.loadEndpointExplanation(item, { quiet: true }) }, 1200)
     },
     clearExplanationPoll(item) {
@@ -4114,7 +4139,7 @@ export default {
         await this.loadEndpointExplanation(item, { quiet: true })
         await this.loadExplanationStatuses()
       } catch (err) {
-        const detail = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('删除快照失败')
+        const detail = this.apiError(err, '删除快照失败')
         this.setExplanationState(item, { error: detail })
       } finally { this.setExplanationState(item, { deleting: '' }) }
     },
@@ -4251,8 +4276,8 @@ button:disabled { opacity: .55; cursor: wait; }
 .llm-progress-heading { display: flex; justify-content: space-between; gap: 12px; }
 .llm-progress-track { height: 7px; margin: 8px 0 6px; overflow: hidden; border-radius: 5px; background: #dbeaf6; }
 .llm-progress-track span { display: block; height: 100%; border-radius: inherit; background: #388ac2; transition: width .25s ease; }
-.llm-progress p, .llm-error { margin: 0; font-size: 11px; }
-.llm-error { margin-bottom: 16px; padding: 10px 14px; border: 1px solid #f2c5ce; border-radius: 6px; background: #fff0f2; color: #b8324a; }
+.llm-progress p, .llm-error { overflow-wrap: anywhere; margin: 0; font-size: 11px; }
+.llm-error { overflow-wrap: anywhere; margin-bottom: 16px; padding: 10px 14px; border: 1px solid #f2c5ce; border-radius: 6px; background: #fff0f2; color: #b8324a; }
 .summary-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
 .summary-card { border: 1px solid #eee; background: white; border-radius: 8px; padding: 16px; text-align: left; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
 .summary-card.active { border-color: #e94560; box-shadow: 0 0 0 1px #e94560; }
@@ -4314,7 +4339,7 @@ button:disabled { opacity: .55; cursor: wait; }
 .tree-label { border: none; background: transparent; padding: 0; font: inherit; color: #1f2d3d; cursor: pointer; text-align: left; }
 .tree-meta { color: #8b95a5; font-size: 11px; white-space: nowrap; }
 .tree-description { color: #667085; font-size: 11px; }
-.tree-file { font-size: 11px; color: #3c4a5c; background: transparent; }
+.tree-file { overflow-wrap: anywhere; word-break: break-all; font-size: 11px; color: #3c4a5c; background: transparent; }
 .tree-file-mark { color: #b6bfcc; font-size: 9px; }
 .tree-symbol { font-size: 12px; color: #3c4a5c; }
 .symbol-kind { font-size: 9px; padding: 1px 5px; border-radius: 6px; background: #eef1f6; color: #55637a; }
@@ -4435,7 +4460,7 @@ td code { color: #666; word-break: break-all; }
 .table-tools .explanation-status-summary.loading { opacity: .55; }
 .explanation-failed { background: #ffeaea; color: #b8324a; }
 .explanation-progress { margin: 9px 0; padding: 8px 10px; border-radius: 5px; background: #eef7ff; color: #2a6496; font-size: 11px; }
-.explanation-error { margin: 9px 0; color: #b8324a; font-size: 11px; }
+.explanation-error { overflow-wrap: anywhere; margin: 9px 0; color: #b8324a; font-size: 11px; }
 .explanation-current { margin-top: 9px; padding: 11px; border: 1px solid #e5e5eb; border-radius: 6px; background: white; }
 .explanation-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: #888; font-size: 10px; }
 .explanation-summary { margin: 9px 0; color: #333; font-size: 12px; line-height: 1.55; }
@@ -4520,8 +4545,8 @@ td code { color: #666; word-break: break-all; }
 .adr-actions { display: flex; gap: 8px; margin-top: 12px; }
 .adr-actions button { border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
 .adr-file-note { margin: 0; color: #2a6496; font-size: 11px; }
-.adr-success { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #bfe5cd; border-radius: 6px; background: #eef9f2; color: #23764a; font-size: 12px; }
-.adr-backtest-notice { margin: 9px 0; padding: 8px 12px; border: 1px solid #d8dee9; border-radius: 6px; background: #f5f7fb; color: #333; font-size: 12px; }
+.adr-success { overflow-wrap: anywhere; margin: 10px 0 0; padding: 8px 12px; border: 1px solid #bfe5cd; border-radius: 6px; background: #eef9f2; color: #23764a; font-size: 12px; }
+.adr-backtest-notice { overflow-wrap: anywhere; margin: 9px 0; padding: 8px 12px; border: 1px solid #d8dee9; border-radius: 6px; background: #f5f7fb; color: #333; font-size: 12px; }
 .adr-backtest-notice.success { border-color: #bfe5cd; background: #eef9f2; color: #23764a; }
 .adr-backtest-notice.warn { border-color: #ffe6a3; background: #fff8e1; color: #795c12; }
 .adr-backtest-notice.error { border-color: #f0c4cd; background: #fdf0f3; color: #b8324a; }
@@ -4716,7 +4741,7 @@ tr.selected { background: #fff0f2; }
   .tree-row { flex-wrap: wrap; gap: 4px 6px; min-height: 34px; padding-top: 5px; padding-bottom: 5px; }
   .tree-label { text-align: left; }
   .tree-meta { font-size: 10px; }
-  .tree-file { word-break: break-all; }
+  .tree-file { overflow-wrap: anywhere; word-break: break-all; word-break: break-all; }
   .adr-tabs { gap: 4px; }
   .adr-tab { padding: 6px 10px; font-size: 11px; }
   .adr-actions { flex-wrap: wrap; }

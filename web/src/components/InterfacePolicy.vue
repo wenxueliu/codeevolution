@@ -13,7 +13,7 @@
         {{ t('公开面排除规则保存在仓库的 .codeevolution/interface.json，可在此查看和修改；预览只重算当前 Snapshot 的公开面，保存后下次分析生成的新 Snapshot 才生效。') }}
       </p>
 
-      <p v-if="error" class="interface-policy-error">{{ error }}</p>
+      <p v-if="error" class="interface-policy-error" role="alert">{{ error }}</p>
       <p v-else-if="loading && !meta" class="interface-policy-placeholder">{{ t('正在加载排除规则') }}</p>
 
       <template v-else-if="meta">
@@ -116,6 +116,17 @@
 
 <script>
 import { t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
+
+function emptyDrafts() {
+  return {
+    excluded_segments: '',
+    accessor_languages: '',
+    object_methods: '',
+    accessor_prefixes: '',
+    jvm_languages: '',
+  }
+}
 
 export default {
   name: 'InterfacePolicy',
@@ -132,13 +143,7 @@ export default {
       meta: null,
       policy: null,
       savedPolicy: null,
-      drafts: {
-        excluded_segments: '',
-        accessor_languages: '',
-        object_methods: '',
-        accessor_prefixes: '',
-        jvm_languages: '',
-      },
+      drafts: emptyDrafts(),
       previewResult: null,
       listFields: [
         {
@@ -184,12 +189,22 @@ export default {
     snapshotId: {
       immediate: true,
       handler() {
+        this.resetState()
         this.load()
       },
     },
   },
   methods: {
     t,
+    resetState() {
+      this.meta = null
+      this.policy = null
+      this.savedPolicy = null
+      this.previewResult = null
+      this.error = ''
+      this.message = ''
+      this.drafts = emptyDrafts()
+    },
     base() {
       return `/api/repository-snapshots/${encodeURIComponent(this.snapshotId)}/interface-policy`
     },
@@ -208,10 +223,13 @@ export default {
     },
     async load() {
       if (!this.snapshotId) return
+      const token = (this._loadToken || 0) + 1
+      this._loadToken = token
       this.loading = true
       this.error = ''
       try {
         const data = await this.$api.get(this.base())
+        if (token !== this._loadToken) return
         this.meta = {
           config_path: data.config_path,
           exists: data.exists,
@@ -220,10 +238,11 @@ export default {
         this.policy = this.normalize(data.policy)
         this.savedPolicy = JSON.parse(JSON.stringify(this.policy))
       } catch (error) {
-        this.error = error.message
+        if (token !== this._loadToken) return
+        this.error = errorMessage(error, t('加载排除规则失败'))
         this.meta = null
       } finally {
-        this.loading = false
+        if (token === this._loadToken) this.loading = false
       }
     },
     markDirty() {
@@ -247,53 +266,57 @@ export default {
         policy[key] = policy[key].filter((item) => item !== value)
       })
     },
-    resetDefaults() {
-      this.mutation((policy) => {
-        delete policy.excluded_segments
-        delete policy.accessor_languages
-        delete policy.object_methods
-        delete policy.accessor_prefixes
-        delete policy.jvm_languages
-        policy.python_source_evidence = true
-      })
-      this.loadDefaults()
-    },
-    async loadDefaults() {
+    async resetDefaults() {
+      if (this.busy) return
+      const snapshotId = this.snapshotId
+      this.busy = 'defaults'
+      this.error = ''
+      this.message = ''
       try {
         const data = await this.$api.get(`${this.base()}/defaults`)
+        if (snapshotId !== this.snapshotId) return
         this.policy = this.normalize(data.policy)
         this.message = t('已恢复内置默认，点击保存后生效。')
-        this.drafts = {}
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error, t('读取默认配置失败'))
+      } finally {
+        this.busy = ''
       }
     },
     async preview() {
+      if (this.busy || !this.policy) return
+      const snapshotId = this.snapshotId
       this.busy = 'preview'
       this.error = ''
       this.message = ''
       try {
         const data = await this.$api.request(this.base(), {
           method: 'PUT',
-          body: { policy: this.policy, preview: true },
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ policy: this.policy, preview: true }),
         })
+        if (snapshotId !== this.snapshotId) return
         this.previewResult = data.preview || null
         this.message = t('预览完成，尚未保存。')
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error, t('预览失败'))
       } finally {
         this.busy = ''
       }
     },
     async save() {
+      if (this.busy || !this.policy) return
+      const snapshotId = this.snapshotId
       this.busy = 'save'
       this.error = ''
       this.message = ''
       try {
         const data = await this.$api.request(this.base(), {
           method: 'PUT',
-          body: { policy: this.policy, preview: false },
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ policy: this.policy, preview: false }),
         })
+        if (snapshotId !== this.snapshotId) return
         this.policy = this.normalize(data.policy)
         this.savedPolicy = JSON.parse(JSON.stringify(this.policy))
         this.meta = { ...(this.meta || {}), config_path: data.config_path, exists: true }
@@ -301,7 +324,7 @@ export default {
         this.message = t('已保存到仓库；重新分析生成新 Snapshot 后生效。')
         this.$emit('refreshed')
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error, t('保存失败'))
       } finally {
         this.busy = ''
       }

@@ -1,6 +1,6 @@
 <template>
   <div class="topology-graph" :aria-label="ariaLabel" role="img">
-    <el-empty v-if="!graph?.nodes?.length" :description="emptyText" :image-size="72" />
+    <el-empty v-if="!graph?.nodes?.length" :description="emptyText || t('暂无图数据')" :image-size="72" />
     <svg v-else :viewBox="`0 0 ${graph.width} ${graph.height}`" preserveAspectRatio="xMinYMin meet">
       <defs>
         <marker :id="markerId" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -35,17 +35,20 @@
 </template>
 
 <script>
+import { t } from '../i18n.js'
+
 export default {
   props: {
     graph: { type: Object, default: () => ({ nodes: [], edges: [], width: 760, height: 180 }) },
     ariaLabel: { type: String, default: '' },
-    emptyText: { type: String, default: 'No graph data' },
+    emptyText: { type: String, default: '' },
   },
   computed: {
     markerId() {
       return `topology-arrow-${this._.uid}`
     },
   },
+  methods: { t },
 }
 </script>
 

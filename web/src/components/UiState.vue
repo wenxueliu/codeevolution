@@ -1,5 +1,5 @@
 <template>
-  <div :class="['ui-state', `is-${kind}`]" :role="kind === 'error' ? 'alert' : 'status'">
+  <div :class="['ui-state', `is-${kind}`]" :role="kind === 'error' ? 'alert' : 'status'" :aria-busy="kind === 'loading' ? 'true' : null">
     <strong>{{ title }}</strong>
     <p v-if="message">{{ message }}</p>
     <div class="ui-state-actions" v-if="actionLabel || dismissLabel">
@@ -27,7 +27,7 @@ export default {
 <style scoped>
 .ui-state { border: 1px solid #e2e5eb; border-radius: 8px; padding: 18px; background: #f8f9fb; color: #4d5665; }
 .ui-state strong { display: block; color: #252b36; margin-bottom: 4px; }
-.ui-state p { margin: 0; font-size: 13px; line-height: 1.55; }
+.ui-state p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .ui-state-actions { display: flex; gap: 8px; margin-top: 12px; }
 .action-btn { border: 0; border-radius: 6px; padding: 8px 12px; background: #e94560; color: white; cursor: pointer; }
 .dismiss-btn { border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 12px; background: #fff; color: #555; cursor: pointer; }

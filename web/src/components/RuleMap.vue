@@ -4,6 +4,7 @@
     <UiState v-else-if="error" kind="error" :title="t('加载规则地图失败')" :message="error" :action-label="t('重试')" @action="load" />
     <UiState v-else-if="map && !hasRules" kind="empty" :title="t('暂无规则')" :message="t('该 Snapshot 还没有可聚合的接口业务规则。请先在「API 契约」中生成端点解释。')" />
     <template v-else-if="map">
+      <p v-if="actionError" class="rule-action-error" role="alert">{{ actionError }}</p>
       <div v-if="mode !== 'service'" class="rule-metrics">
         <div class="metric">{{ surfaceSummary.interface_count || 0 }} <small>{{ mode === 'interface' ? t('个公开接口') : t('个接口') }}</small></div>
         <div class="metric">{{ surfaceSummary.interfaces_with_rules || 0 }} <small>{{ t('个有规则') }}</small></div>
@@ -14,18 +15,18 @@
       </div>
 
       <div class="rule-toolbar">
-        <div class="rule-tabs">
-          <button type="button" :class="{ active: mode === 'api' }" @click="switchMode('api')">{{ t('服务规则') }}</button>
-          <button type="button" :class="{ active: mode === 'interface' }" @click="switchMode('interface')">{{ t('公开接口规则') }} ({{ interfaceSummary.rule_count || 0 }})</button>
-          <button type="button" :class="{ active: mode === 'service' }" @click="switchMode('service')">{{ t('服务级规则') }} ({{ serviceAll.invariant_count || 0 }})</button>
-          <button type="button" :class="{ active: mode === 'integration' }" @click="switchMode('integration')">{{ t('跨服务集成') }} ({{ summary.integration_count || 0 }})</button>
-          <button type="button" :class="{ active: mode === 'quality' }" @click="switchMode('quality')">{{ t('质量检查') }} ({{ qualityCount }})</button>
+        <div class="rule-tabs" role="tablist">
+          <button type="button" role="tab" :aria-selected="mode === 'api' ? 'true' : 'false'" :class="{ active: mode === 'api' }" @click="switchMode('api')">{{ t('服务规则') }}</button>
+          <button type="button" role="tab" :aria-selected="mode === 'interface' ? 'true' : 'false'" :class="{ active: mode === 'interface' }" @click="switchMode('interface')">{{ t('公开接口规则') }} ({{ interfaceSummary.rule_count || 0 }})</button>
+          <button type="button" role="tab" :aria-selected="mode === 'service' ? 'true' : 'false'" :class="{ active: mode === 'service' }" @click="switchMode('service')">{{ t('服务级规则') }} ({{ serviceAll.invariant_count || 0 }})</button>
+          <button type="button" role="tab" :aria-selected="mode === 'integration' ? 'true' : 'false'" :class="{ active: mode === 'integration' }" @click="switchMode('integration')">{{ t('跨服务集成') }} ({{ summary.integration_count || 0 }})</button>
+          <button type="button" role="tab" :aria-selected="mode === 'quality' ? 'true' : 'false'" :class="{ active: mode === 'quality' }" @click="switchMode('quality')">{{ t('质量检查') }} ({{ qualityCount }})</button>
         </div>
         <label v-if="mode !== 'service'" class="rule-search">
-          <input v-model.trim="search" type="search" :placeholder="t('搜索规则、分组或接口')" />
+          <input v-model.trim="search" type="search" :aria-label="t('搜索规则、分组或接口')" :placeholder="t('搜索规则、分组或接口')" />
         </label>
         <label v-if="mode === 'api' || mode === 'interface'" class="rule-select">
-          <select v-model="typeFilter">
+          <select v-model="typeFilter" :aria-label="t('类型')">
             <option value="">{{ t('全部类型') }}</option>
             <option v-for="type in ruleTypes" :key="type" :value="type">{{ t(type) }}</option>
           </select>
@@ -34,7 +35,7 @@
           <input v-model="sharedOnly" type="checkbox" /> {{ t('仅共享规则') }}
         </label>
         <label v-if="mode === 'quality'" class="rule-select">
-          <select v-model="surfaceFilter">
+          <select v-model="surfaceFilter" :aria-label="t('类型')">
             <option value="">{{ t('全部面') }}</option>
             <option value="api">{{ t('API') }}</option>
             <option value="interface">{{ t('公开接口') }}</option>
@@ -112,7 +113,7 @@
           <span class="integration-chip cross">{{ t('跨服务') }} {{ summary.cross_service_integration_count || 0 }}</span>
           <span v-for="kind in integrationKinds" :key="kind.kind" class="integration-chip">{{ kindLabel(kind.kind) }} {{ kind.count }}</span>
           <label class="rule-select">
-            <select v-model="kindFilter">
+            <select v-model="kindFilter" :aria-label="t('类型')">
               <option value="">{{ t('全部类型') }}</option>
               <option v-for="kind in integrationKinds" :key="kind.kind" :value="kind.kind">{{ kind.kind }} · {{ kindLabel(kind.kind) }}</option>
             </select>
@@ -204,6 +205,7 @@
 
 <script>
 import { t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 import RuleCard from './RuleCard.vue'
 import UiState from './UiState.vue'
 
@@ -219,6 +221,7 @@ export default {
       map: null,
       loading: false,
       error: '',
+      actionError: '',
       mode: 'api',
       selectedGroup: '',
       selectedInterface: '',
@@ -261,6 +264,8 @@ export default {
       return (this.summary.rule_count || 0) > 0
         || (this.interfaceSummary.rule_count || 0) > 0
         || (this.summary.integration_count || 0) > 0
+        || (this.serviceAll.rule_count || 0) > 0
+        || this.qualityCount > 0
     },
   },
   watch: {
@@ -271,16 +276,26 @@ export default {
     t,
     async load() {
       if (!this.snapshotId) return
+      const seq = (this._loadSeq || 0) + 1
+      this._loadSeq = seq
+      const snapshotId = this.snapshotId
       this.loading = true
       this.error = ''
+      this.actionError = ''
+      this.savedDigest = ''
+      this.serviceSynthesis = null
+      this.mergeResults = {}
+      this.mergeErrors = {}
+      this.selectedGroup = ''
+      this.selectedInterface = ''
       try {
-        this.map = await this.$api.get('/api/rule-map', { snapshot_id: this.snapshotId })
-        this.selectedGroup = ''
-        this.selectedInterface = ''
+        const map = await this.$api.get('/api/rule-map', { snapshot_id: snapshotId })
+        if (seq !== this._loadSeq || snapshotId !== this.snapshotId) return
+        this.map = map
       } catch (err) {
-        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('加载规则地图失败')
+        if (seq === this._loadSeq) this.error = errorMessage(err, this.t('加载规则地图失败'))
       } finally {
-        this.loading = false
+        if (seq === this._loadSeq) this.loading = false
       }
     },
     switchMode(mode) {
@@ -344,8 +359,9 @@ export default {
       }[status] || status
     },
     async synthesizeService() {
+      if (this.synthesizingService) return
       this.synthesizingService = true
-      this.error = ''
+      this.actionError = ''
       try {
         this.serviceSynthesis = await this.$api.request('/api/rule-map/service/synthesize?surface=all', {
           method: 'POST',
@@ -353,14 +369,15 @@ export default {
           body: JSON.stringify({ repository_snapshot_id: this.snapshotId }),
         })
       } catch (err) {
-        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('生成服务级规则失败')
+        this.actionError = errorMessage(err, this.t('生成服务级规则失败'))
       } finally {
         this.synthesizingService = false
       }
     },
     async saveMap() {
+      if (this.savingMap) return
       this.savingMap = true
-      this.error = ''
+      this.actionError = ''
       try {
         const data = await this.$api.request('/api/rule-map/snapshot', {
           method: 'POST',
@@ -369,7 +386,7 @@ export default {
         })
         this.savedDigest = data.digest || ''
       } catch (err) {
-        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('保存规则集失败')
+        this.actionError = errorMessage(err, this.t('保存规则集失败'))
       } finally {
         this.savingMap = false
       }
@@ -388,7 +405,7 @@ export default {
       } catch (err) {
         this.mergeErrors = {
           ...this.mergeErrors,
-          [id]: (err.body && (err.body.detail || err.body.message)) || err.message || this.t('合并失败'),
+          [id]: errorMessage(err, this.t('合并失败')),
         }
       } finally {
         this.mergingCandidates = { ...this.mergingCandidates, [id]: false }
@@ -405,7 +422,7 @@ export default {
         conflict.status = status
         this.map = { ...this.map }
       } catch (err) {
-        this.error = (err.body && (err.body.detail || err.body.message)) || err.message || this.t('更新冲突状态失败')
+        this.actionError = errorMessage(err, this.t('更新冲突状态失败'))
       } finally {
         this.updatingConflicts = { ...this.updatingConflicts, [conflict.conflict_id]: false }
       }
@@ -506,6 +523,7 @@ export default {
 .merge-result { border: 1px dashed #dfe3ea; border-radius: 6px; padding: 8px; display: grid; gap: 4px; }
 .merge-result p { margin: 0; font-size: 13px; color: #252b36; }
 .merge-result small { color: #8a94a6; font-size: 11px; }
+.rule-action-error { margin: 0 0 12px; padding: 9px 12px; border: 1px solid #efc4cb; border-radius: 6px; background: #fff4f5; color: #8d2437; font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
   .rule-columns { grid-template-columns: minmax(0, 1fr); }
   .rule-groups { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }

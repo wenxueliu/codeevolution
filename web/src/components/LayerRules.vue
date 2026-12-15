@@ -14,7 +14,7 @@
         {{ t('每个仓库一份声明，保存在该仓库的 .codeevolution/layers.json；保存后重新分析生成新 Snapshot 才会更新上面的违规。') }}
       </p>
 
-      <p v-if="error" class="layer-rules-error">{{ error }}</p>
+      <p v-if="error" class="layer-rules-error" role="alert">{{ error }}</p>
       <p v-else-if="loading && !meta" class="layer-rules-placeholder">{{ t('正在加载分层声明') }}</p>
 
       <template v-else-if="meta">
@@ -70,7 +70,7 @@
           <span class="layers-dirty">{{ dirty ? t('未保存的修改') : t('已保存') }}</span>
         </div>
 
-        <p v-if="message" class="layers-message">{{ message }}</p>
+        <p v-if="message" class="layers-message" :class="{ error: messageIsError }" :role="messageIsError ? 'alert' : 'status'">{{ message }}</p>
 
         <div class="layers-grid">
           <section class="layers-panel">
@@ -212,9 +212,10 @@
                     class="mini"
                     type="button"
                     :data-testid="'allow-' + group.from + '-' + group.to"
+                    :disabled="!!busy"
                     @click="allowDirection(group.from, group.to)"
                   >{{ t('允许该方向') }}</button>
-                  <button class="mini" type="button" @click="baselinePairs(group.items.map(toPair))">
+                  <button class="mini" type="button" :disabled="!!busy" @click="baselinePairs(group.items.map(toPair))">
                     {{ t('全部加入基线') }}
                   </button>
                 </div>
@@ -225,8 +226,8 @@
                       <td class="arrow">→</td>
                       <td><code>{{ item.target_file }}</code></td>
                       <td class="row-actions">
-                        <button class="mini" type="button" @click="baselinePairs([toPair(item)])">{{ t('加入基线') }}</button>
-                        <button class="mini" type="button" @click="openSource(item)">{{ t('查看源码') }}</button>
+                        <button class="mini" type="button" :disabled="!!busy" @click="baselinePairs([toPair(item)])">{{ t('加入基线') }}</button>
+                        <button class="mini" type="button" :disabled="!!busy" @click="openSource(item)">{{ t('查看源码') }}</button>
                       </td>
                     </tr>
                   </tbody>
@@ -262,6 +263,7 @@
 
 <script>
 import { t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
@@ -296,6 +298,7 @@ export default {
     savedEditor: '',
     result: null,
     message: '',
+    messageIsError: false,
     error: null,
     loading: false,
     busy: '',
@@ -367,32 +370,41 @@ export default {
     },
     async load() {
       if (!this.snapshotId) return
+      const seq = (this._loadSeq || 0) + 1
+      this._loadSeq = seq
+      const snapshotId = this.snapshotId
       this.loading = true
       this.error = null
       try {
         const data = await this.$api.get(this.base())
+        if (seq !== this._loadSeq || snapshotId !== this.snapshotId) return
         this.meta = data
         this.editor = JSON.stringify(data.config, null, 2)
         this.savedEditor = this.editor
         this.result = null
         this.message = ''
+        this.messageIsError = false
       } catch (error) {
-        this.error = error.message
-        this.meta = null
+        if (seq === this._loadSeq) {
+          this.error = errorMessage(error, t('分层规则加载失败'))
+          this.meta = null
+        }
       } finally {
-        this.loading = false
+        if (seq === this._loadSeq) this.loading = false
       }
     },
     async regenerate() {
+      if (this.busy) return
       this.busy = 'init'
       this.error = null
       this.message = ''
+      this.messageIsError = false
       try {
         const data = await this.$api.request(`${this.base()}/init`, { method: 'POST' })
         this.editor = JSON.stringify(data.generated, null, 2)
         this.message = t('生成结果已放入编辑器，确认后点击保存。')
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error)
       } finally {
         this.busy = ''
       }
@@ -406,11 +418,13 @@ export default {
         const value = JSON.parse(this.editor)
         if (!value || typeof value !== 'object' || Array.isArray(value)) {
           this.message = t('声明必须是一个 JSON 对象。')
+          this.messageIsError = true
           return null
         }
         return value
       } catch (error) {
         this.message = t('JSON 格式错误：{message}', { message: error.message })
+        this.messageIsError = true
         return null
       }
     },
@@ -482,6 +496,7 @@ export default {
       if (!name || name === oldName) return
       if (this.layerNames.includes(name)) {
         this.message = t('层名重复：{name}', { name })
+        this.messageIsError = true
         return
       }
       this.mutate((draft) => {
@@ -509,10 +524,12 @@ export default {
       const name = this.newLayerName.trim()
       if (!name) {
         this.message = t('层名不能为空')
+        this.messageIsError = true
         return
       }
       if (this.layerNames.includes(name)) {
         this.message = t('层名重复：{name}', { name })
+        this.messageIsError = true
         return
       }
       const globs = this.newLayerGlobs.split(',').map((item) => item.trim()).filter(Boolean)
@@ -554,16 +571,19 @@ export default {
       return [item.source_file, item.target_file]
     },
     async save() {
+      if (this.busy) return
       const config = this.parseEditor()
       if (!config) return
       if (!Object.keys(config.layers || {}).length) {
         this.message = t('至少要声明一个层。')
+        this.messageIsError = true
         return
       }
       const payload = this.canonicalize(config)
       this.busy = 'save'
       this.error = null
       this.message = ''
+      this.messageIsError = false
       try {
         const data = await this.$api.request(this.base(), {
           method: 'PUT',
@@ -581,18 +601,21 @@ export default {
         } else {
           this.message = t('声明已保存。')
         }
+        this.messageIsError = false
       } catch (error) {
-        this.message = t('保存失败：{message}', { message: error.message })
+        this.message = errorMessage(error, t('保存失败'))
+        this.messageIsError = true
       } finally {
         this.busy = ''
       }
     },
     async check() {
       const config = this.parseEditor()
-      if (!config) return
+      if (!config) return false
       this.busy = 'check'
       this.error = null
       this.message = ''
+      this.messageIsError = false
       try {
         this.result = await this.$api.request(`${this.base()}/check`, {
           method: 'POST',
@@ -602,18 +625,25 @@ export default {
         this.message = this.result.new_count
           ? t('检查完成：{count} 条新增违规', { count: this.result.new_count })
           : t('没有新增违规')
+        this.messageIsError = false
+        return true
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error)
+        return false
       } finally {
         this.busy = ''
       }
     },
     async allowDirection(from, to) {
+      if (this.busy) return
       this.setDirection(from, to, 'allow')
-      await this.check()
-      this.message = t('已允许 {from} → {to}，检查结果已刷新。', { from, to })
+      if (await this.check()) {
+        this.message = t('已允许 {from} → {to}，检查结果已刷新。', { from, to })
+        this.messageIsError = false
+      }
     },
     async baselinePairs(pairs) {
+      if (this.busy) return
       if (!pairs || !pairs.length) return
       const config = this.parseEditor()
       if (!config) return
@@ -626,20 +656,24 @@ export default {
           body: JSON.stringify({ config, pairs }),
         })
         this.meta = { ...this.meta, baseline_pairs: data.pairs }
-        await this.check()
-        this.message = t('已加入基线：{count} 对', { count: data.pairs })
+        if (await this.check()) {
+          this.message = t('已加入基线：{count} 对', { count: data.pairs })
+          this.messageIsError = false
+        }
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error)
       } finally {
         this.busy = ''
       }
     },
     async acceptBaseline() {
+      if (this.busy) return
       const config = this.parseEditor()
       if (!config) return
       this.busy = 'baseline'
       this.error = null
       this.message = ''
+      this.messageIsError = false
       try {
         const data = await this.$api.request(`${this.base()}/baseline`, {
           method: 'POST',
@@ -650,7 +684,7 @@ export default {
         this.message = t('基线已更新：{count} 对', { count: data.pairs })
         this.result = null
       } catch (error) {
-        this.error = error.message
+        this.error = errorMessage(error)
       } finally {
         this.busy = ''
       }
@@ -658,19 +692,23 @@ export default {
     async openSource(item) {
       const path = item.source_file
       const line = item.call_line || 0
+      const seq = (this._sourceSeq || 0) + 1
+      this._sourceSeq = seq
       this.sourceView = { path, line, loading: true, error: '', data: null }
       try {
         const data = await this.$api.get(
           `/api/repository-snapshots/${encodeURIComponent(this.snapshotId)}/source`,
           { path, line: line || '', context: 12 },
         )
+        if (seq !== this._sourceSeq) return
         this.sourceView = { path, line, loading: false, error: '', data }
       } catch (error) {
+        if (seq !== this._sourceSeq) return
         this.sourceView = {
           path,
           line,
           loading: false,
-          error: error.status === 404 ? t('该文件不在当前 Snapshot 的源码清单内。') : error.message,
+          error: error.status === 404 ? t('该文件不在当前 Snapshot 的源码清单内。') : errorMessage(error),
           data: null,
         }
       }
@@ -713,7 +751,8 @@ export default {
 .layers-views .view-tab + .view-tab { border-left: 1px solid #cdd2dc; }
 .layers-views .view-tab.active { background: #e94560; color: #fff; }
 .layers-dirty { color: #888; font-size: 12px; margin-left: auto; }
-.layers-message { margin: 0 0 12px; padding: 9px 12px; background: #eef6f1; border-radius: 6px; color: #23764a; font-size: 13px; }
+.layers-message { margin: 0 0 12px; padding: 9px 12px; background: #eef6f1; border-radius: 6px; color: #23764a; font-size: 13px; overflow-wrap: anywhere; }
+.layers-message.error { background: #f8d7da; color: #721c24; }
 .layers-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .layers-panel { background: #fff; border: 1px solid #e7e7eb; border-radius: 8px; overflow: hidden; }
 .layers-panel-heading { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 16px; border-bottom: 1px solid #eee; }

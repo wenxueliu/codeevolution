@@ -1,7 +1,7 @@
 <template>
   <div class="nrr">
     <template v-if="!target">
-      <p class="nrr-hint">{{ t('点击左侧的') }}<em>{{ t('端点根 / 函数 / 跨服务') }}</em>{{ t('节点，在右侧查看 API 节点自身翻译和聚合解释。external 外部调用无可解析源码。') }}</p>
+      <p class="nrr-hint">{{ t('点击左侧的{kind}节点，在右侧查看 API 节点自身翻译和聚合解释。external 外部调用无可解析源码。', { kind: t('端点根 / 函数 / 跨服务') }) }}</p>
     </template>
 
     <template v-else-if="target.kind === 'external' || target.kind === 'note'">

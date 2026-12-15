@@ -64,7 +64,7 @@ describe('interface exclusion policy', () => {
     await flushPromises()
 
     const [, init] = api.request.mock.calls.at(-1)
-    const body = init.body
+    const body = JSON.parse(init.body)
     expect(body.preview).toBe(true)
     expect(wrapper.text()).toContain(t('预览完成，尚未保存。'))
   })
@@ -85,8 +85,9 @@ describe('interface exclusion policy', () => {
     await flushPromises()
 
     const [, init] = api.request.mock.calls.at(-1)
-    expect(init.body.preview).toBe(false)
-    expect(init.body.policy.excluded_segments).toContain('vendor')
+    const body = JSON.parse(init.body)
+    expect(body.preview).toBe(false)
+    expect(body.policy.excluded_segments).toContain('vendor')
     expect(wrapper.text()).toContain(t('已保存到仓库；重新分析生成新 Snapshot 后生效。'))
   })
 

@@ -12,7 +12,7 @@
       {{ t('外部 / 未匹配调用，无可解析源码。') }}
     </p>
     <p v-else-if="loading" class="nsp-muted">{{ t('正在读取节点源码…') }}</p>
-    <p v-else-if="error" class="nsp-error">{{ error }}</p>
+    <p v-else-if="error" class="nsp-error" role="alert">{{ error }}</p>
     <p v-else-if="!source?.content" class="nsp-muted">{{ t('该节点源码不可用，可能未纳入当前 Snapshot。') }}</p>
     <div v-else class="nsp-code" role="region" :aria-label="t('节点源码')">
       <div v-for="(line, index) in lines" :key="index" class="nsp-code-line">
@@ -27,6 +27,7 @@
 import { computed, ref, watch } from 'vue'
 import { apiClient } from '../api/apiClient.js'
 import { t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 
 const props = defineProps({
   snapshotId: { type: String, default: '' },
@@ -68,7 +69,7 @@ async function load() {
     })
     if (currentRequest === requestId) source.value = response.source || null
   } catch (err) {
-    if (currentRequest === requestId) error.value = detail(err)
+    if (currentRequest === requestId) error.value = errorMessage(err, t('请求失败'))
   } finally {
     if (currentRequest === requestId) loading.value = false
   }
@@ -78,7 +79,7 @@ function detail(err) {
   return (err?.body && (err.body.detail || err.body.message)) || err?.message || t('请求失败')
 }
 
-watch(() => props.target && `${props.target.kind}|${props.target.identity}`, load, { immediate: true })
+watch(() => [props.snapshotId, props.target && `${props.target.kind}|${props.target.identity}`], load, { immediate: true })
 </script>
 
 <style scoped>

@@ -16,6 +16,23 @@ export function encodeQuery(values = {}) {
   return query.toString()
 }
 
+function describeErrorDetail(body, response) {
+  const detail = body?.detail ?? body?.error?.message ?? body?.error?.code ?? body?.message
+  if (Array.isArray(detail)) {
+    const parts = detail.map((item) => {
+      if (typeof item === 'string') return item
+      const location = Array.isArray(item?.loc) ? item.loc.join('.') : ''
+      return [location, item?.msg].filter(Boolean).join(': ')
+    }).filter(Boolean)
+    if (parts.length) return parts.join('; ')
+  }
+  if (detail && typeof detail === 'object') {
+    try { return JSON.stringify(detail) } catch { /* ignore unserialisable detail */ }
+  }
+  if (typeof detail === 'string' && detail.trim()) return detail
+  return response.statusText || 'Request failed'
+}
+
 export function createApiClient(fetchAdapter = globalThis.fetch) {
   if (typeof fetchAdapter !== 'function') throw new TypeError('A fetch adapter is required')
 
@@ -26,13 +43,28 @@ export function createApiClient(fetchAdapter = globalThis.fetch) {
     try {
       response = await fetchAdapter(url, options)
     } catch (cause) {
-      throw new HttpError(`Network request failed: ${url}`, { url, cause })
+      const message = cause?.name === 'AbortError'
+        ? `Request cancelled: ${url}`
+        : `Network request failed: ${url}`
+      throw new HttpError(message, { url, cause })
     }
-    const contentType = response.headers?.get?.('content-type') || ''
-    const body = contentType.includes('application/json') ? await response.json() : await response.text()
+    let body
+    try {
+      const contentType = response.headers?.get?.('content-type') || ''
+      if (response.status === 204 || response.status === 205) {
+        body = null
+      } else if (contentType.includes('application/json')) {
+        body = await response.json()
+      } else if (typeof response.text === 'function') {
+        body = await response.text()
+      } else {
+        body = null
+      }
+    } catch (cause) {
+      throw new HttpError('Response could not be read', { status: response.status, url, cause })
+    }
     if (!response.ok) {
-      const detail = body?.detail || body?.error?.message || body?.error?.code || body?.message || response.statusText || 'Request failed'
-      throw new HttpError(detail, { status: response.status, url, body })
+      throw new HttpError(describeErrorDetail(body, response), { status: response.status, url, body })
     }
     return body
   }

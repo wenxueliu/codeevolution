@@ -1,5 +1,5 @@
 <template>
-  <div class="trace-page" data-testid="traceability">
+  <div class="trace-page" data-testid="traceability" :aria-busy="busy || building ? 'true' : 'false'">
     <header class="trace-header">
       <div>
         <h1>{{ t('提交追溯图') }}</h1>
@@ -11,6 +11,7 @@
           data-testid="trace-repo"
           class="repo-input"
           :placeholder="t('仓库绝对路径')"
+          :aria-label="t('仓库绝对路径')"
           @keyup.enter="load"
         />
         <button class="secondary" type="button" :disabled="busy" @click="load">{{ t('刷新') }}</button>
@@ -31,11 +32,12 @@
     </p>
 
     <p v-if="error" class="inline-error" role="alert">
-      <strong>{{ t('操作失败：{message}', { message: error.message || error }) }}</strong>
+      <strong>{{ t('操作失败：{message}', { message: errorText(error) }) }}</strong>
+      <button class="link" type="button" :disabled="busy" @click="load">{{ t('重试') }}</button>
     </p>
 
     <UiState
-      v-if="!graph && !busy"
+      v-if="!graph && !busy && !error"
       kind="empty"
       :title="t('尚未构建')"
       :message="t('输入本地 Git 仓库路径，构建提交、需求、问题、代码文件与用例之间的关系图。')"
@@ -63,17 +65,18 @@
         <span>{{ formatTime(graph.repo.built_at) }}</span>
       </p>
 
+      <p v-if="busy" class="refreshing" role="status" aria-live="polite">{{ t('正在刷新') }}</p>
       <nav class="tabs" role="tablist">
-        <button :class="{ active: tab === 'requirements' }" type="button" @click="tab = 'requirements'">
+        <button role="tab" :aria-selected="tab === 'requirements' ? 'true' : 'false'" :class="{ active: tab === 'requirements' }" type="button" @click="tab = 'requirements'">
           {{ t('需求') }} ({{ graph.requirements.length }})
         </button>
-        <button :class="{ active: tab === 'issues' }" type="button" @click="tab = 'issues'">
+        <button role="tab" :aria-selected="tab === 'issues' ? 'true' : 'false'" :class="{ active: tab === 'issues' }" type="button" @click="tab = 'issues'">
           {{ t('问题') }} ({{ graph.issues.length }})
         </button>
-        <button :class="{ active: tab === 'commits' }" type="button" @click="tab = 'commits'">
+        <button role="tab" :aria-selected="tab === 'commits' ? 'true' : 'false'" :class="{ active: tab === 'commits' }" type="button" @click="tab = 'commits'">
           {{ t('提交') }} ({{ graph.commits.length }})
         </button>
-        <button :class="{ active: tab === 'tests' }" type="button" @click="tab = 'tests'">
+        <button role="tab" :aria-selected="tab === 'tests' ? 'true' : 'false'" :class="{ active: tab === 'tests' }" type="button" @click="tab = 'tests'">
           {{ t('用例') }} ({{ graph.tests.length }})
         </button>
       </nav>
@@ -93,7 +96,7 @@
             </thead>
             <tbody>
               <template v-for="item in graph.requirements" :key="item.id">
-                <tr class="trace-row" :class="{ expanded: expanded === item.id }" @click="toggle(item.id)">
+                <tr class="trace-row" :class="{ expanded: expanded === item.id }" tabindex="0" :aria-expanded="expanded === item.id ? 'true' : 'false'" @click="toggle(item.id)" @keydown.enter="toggle(item.id)" @keydown.space.prevent="toggle(item.id)">
                   <td>
                     <code class="trace-id">{{ item.id }}</code>
                     <span class="trace-title">{{ item.title }}</span>
@@ -167,7 +170,7 @@
             </thead>
             <tbody>
               <template v-for="item in graph.issues" :key="item.id">
-                <tr class="trace-row" :class="{ expanded: expanded === item.id }" @click="toggle(item.id)">
+                <tr class="trace-row" :class="{ expanded: expanded === item.id }" tabindex="0" :aria-expanded="expanded === item.id ? 'true' : 'false'" @click="toggle(item.id)" @keydown.enter="toggle(item.id)" @keydown.space.prevent="toggle(item.id)">
                   <td>
                     <code class="trace-id">{{ item.id }}</code>
                     <span class="trace-title">{{ item.title }}</span>
@@ -257,7 +260,7 @@
             </thead>
             <tbody>
               <template v-for="item in filteredCommits" :key="item.sha">
-                <tr class="trace-row" :class="{ expanded: expanded === item.sha }" @click="toggle(item.sha)">
+                <tr class="trace-row" :class="{ expanded: expanded === item.sha }" tabindex="0" :aria-expanded="expanded === item.sha ? 'true' : 'false'" @click="toggle(item.sha)" @keydown.enter="toggle(item.sha)" @keydown.space.prevent="toggle(item.sha)">
                   <td><code>{{ item.short_sha }}</code></td>
                   <td>{{ item.subject }}</td>
                   <td>{{ item.change_type }}</td>
@@ -353,7 +356,7 @@
             </thead>
             <tbody>
               <template v-for="item in filteredTests" :key="item.id">
-                <tr class="trace-row" :class="{ expanded: expanded === item.id }" @click="toggle(item.id)">
+                <tr class="trace-row" :class="{ expanded: expanded === item.id }" tabindex="0" :aria-expanded="expanded === item.id ? 'true' : 'false'" @click="toggle(item.id)" @keydown.enter="toggle(item.id)" @keydown.space.prevent="toggle(item.id)">
                   <td>
                     <strong>{{ item.name }}</strong>
                     <small>{{ item.path }}</small>
@@ -419,7 +422,8 @@
 
 <script>
 import UiState from '../components/UiState.vue'
-import { t } from '../i18n.js'
+import { locale, t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 
 const STORAGE_KEY = 'codeevolution:trace-repo'
 
@@ -481,7 +485,12 @@ export default {
     },
   },
   mounted() {
-    const stored = globalThis.localStorage?.getItem(STORAGE_KEY) || ''
+    let stored = ''
+    try {
+      stored = globalThis.localStorage?.getItem(STORAGE_KEY) || ''
+    } catch {
+      /* storage can be unavailable in private mode */
+    }
     if (stored) {
       this.repo = stored
       this.load()
@@ -489,40 +498,47 @@ export default {
   },
   methods: {
     t,
+    errorText(error) { return errorMessage(error) },
     async load() {
-      if (!this.repo) return
+      const repo = (this.repo || '').trim()
+      if (!repo) { this.error = null; return }
+      const seq = (this._loadSeq || 0) + 1
+      this._loadSeq = seq
       this.busy = true
       try {
-        this.graph = await this.$api.get('/api/traceability', { repo: this.repo })
+        const graph = await this.$api.get('/api/traceability', { repo })
+        if (seq !== this._loadSeq || repo !== (this.repo || '').trim()) return
+        this.graph = graph
         this.error = null
-        this.persistRepo()
+        this.persistRepo(repo)
       } catch (error) {
-        this.error = error
+        if (seq === this._loadSeq) this.error = error
       } finally {
-        this.busy = false
+        if (seq === this._loadSeq) this.busy = false
       }
     },
     async build() {
-      if (!this.repo) return
+      const repo = (this.repo || '').trim()
+      if (!repo || this.building) return
       this.building = true
       this.error = null
       try {
         await this.$api.request('/api/traceability/build', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ repo: this.repo }),
+          body: JSON.stringify({ repo }),
         })
-        this.persistRepo()
-        await this.load()
+        this.persistRepo(repo)
+        if (repo === (this.repo || '').trim()) await this.load()
       } catch (error) {
         this.error = error
       } finally {
         this.building = false
       }
     },
-    persistRepo() {
+    persistRepo(repo = this.repo) {
       try {
-        globalThis.localStorage?.setItem(STORAGE_KEY, this.repo)
+        globalThis.localStorage?.setItem(STORAGE_KEY, repo)
       } catch {
         /* storage can be unavailable in private mode */
       }
@@ -546,7 +562,14 @@ export default {
       return Number.isFinite(number) ? `${Math.round(number * 100)}%` : '-'
     },
     formatTime(value) {
-      return (value || '').replace('T', ' ').slice(0, 16)
+      if (!value) return '-'
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return String(value)
+      try {
+        return new Intl.DateTimeFormat(locale.value === 'en' ? 'en' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+      } catch {
+        return String(value)
+      }
     },
   },
 }
@@ -558,13 +581,15 @@ export default {
 .trace-header h1 { margin: 0 0 5px; }
 .trace-header p { margin: 0; color: #777; font-size: 13px; }
 .trace-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.repo-input { min-width: 320px; border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; }
+.repo-input { flex: 1 1 240px; min-width: 0; border: 1px solid #cfd3da; border-radius: 6px; padding: 8px 10px; }
+.refreshing { margin: 0; color: #777; font-size: 12px; }
+.trace-row:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
 .primary, .secondary { border-radius: 6px; padding: 8px 13px; cursor: pointer; }
 .primary { border: 0; background: #e94560; color: #fff; }
 .primary:disabled, .secondary:disabled { opacity: .55; cursor: default; }
 .secondary { border: 1px solid #cdd2dc; background: #fff; color: #444; }
 .trace-note { margin: 0; padding: 10px 14px; border: 1px solid #f0d9a8; background: #fffaf0; color: #7a5a16; border-radius: 8px; font-size: 12px; line-height: 1.55; }
-.inline-error { margin: 0; padding: 10px 14px; border-radius: 6px; background: #fdecef; color: #8d2437; font-size: 13px; }
+.inline-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; padding: 10px 14px; border-radius: 6px; background: #fdecef; color: #8d2437; font-size: 13px; overflow-wrap: anywhere; }
 .summary { display: flex; background: #fff; border: 1px solid #e7e7eb; border-radius: 8px; }
 .summary div { flex: 1; padding: 13px 16px; border-right: 1px solid #eee; }
 .summary div:last-child { border: 0; }
@@ -572,6 +597,7 @@ export default {
 .summary strong { font-size: 21px; color: #e94560; }
 .summary span { color: #777; font-size: 12px; margin-top: 3px; }
 .trace-meta { margin: 0; display: flex; gap: 14px; flex-wrap: wrap; color: #777; font-size: 12px; }
+.trace-meta code, .trace-title, .trace-id { overflow-wrap: anywhere; }
 .trace-meta code { color: #333; }
 .tabs { display: flex; gap: 6px; }
 .tabs button { border: 1px solid #e1e4ea; background: #fff; color: #555; border-radius: 6px; padding: 7px 12px; cursor: pointer; }

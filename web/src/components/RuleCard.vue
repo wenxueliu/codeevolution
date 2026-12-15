@@ -63,7 +63,7 @@ export default {
 .rule-role { font-size: 11px; color: #8a94a6; }
 .rule-role.shared { color: #2f7de1; font-weight: 600; }
 .rule-groups { margin-left: auto; color: #8a94a6; font-size: 11px; }
-.rule-text { margin: 0 0 8px; color: #252b36; font-size: 13px; line-height: 1.6; }
+.rule-text { margin: 0 0 8px; color: #252b36; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .rule-facts { margin: 0 0 8px; display: grid; gap: 4px; font-size: 12px; }
 .rule-facts div { display: flex; gap: 8px; }
 .rule-facts dt { color: #8a94a6; min-width: 56px; }
@@ -72,7 +72,7 @@ export default {
 .rule-evidence { border-top: 1px dashed #e6e9ef; padding-top: 8px; }
 .rule-evidence summary { cursor: pointer; color: #2f7de1; font-size: 12px; }
 .rule-evidence-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 0 0 10px; }
-.rule-evidence-row code { font-size: 12px; color: #252b36; }
-.rule-handler { margin-left: 8px; color: #8a94a6; font-size: 11px; }
+.rule-evidence-row code { font-size: 12px; color: #252b36; overflow-wrap: anywhere; }
+.rule-handler { margin-left: 8px; color: #8a94a6; font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
 .rule-evidence-row small { color: #8a94a6; font-size: 11px; }
 </style>

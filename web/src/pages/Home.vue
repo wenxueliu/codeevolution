@@ -56,8 +56,8 @@
 
     <div v-if="loadError" class="inline-error" role="alert">
       <strong>{{ t('服务加载失败') }}</strong>
-      <span>{{ loadError.message }}</span>
-      <button class="secondary sm" type="button" @click="loadRepos">{{ t('重新加载') }}</button>
+      <span>{{ loadErrorMessage }}</span>
+      <button class="secondary sm" type="button" :disabled="loadingScopes" @click="loadRepos">{{ loadingScopes ? t('加载中...') : t('重新加载') }}</button>
     </div>
     <p v-else-if="loadingScopes && !scopes.length" class="loading-line" role="status">{{ t('正在加载服务') }}</p>
 
@@ -109,6 +109,7 @@
         </button>
       </div>
       <p class="sr-only">{{ t('每行是一个服务：包含代码仓、索引状态、快照与下一步操作。') }}</p>
+      <p class="sr-only" role="status" aria-live="polite">{{ liveMessage }}</p>
       <div class="table-head" aria-hidden="true">
         <span>{{ t('服务') }}</span>
         <span>{{ t('代码仓') }}</span>
@@ -139,6 +140,19 @@
                 <span v-else class="repo-name">{{ member.name }}</span>
                 <span class="repo-index" :class="`index-${member.index_state || 'ready'}`">{{ stateText(member.index_state) }}</span>
                 <span class="repo-state" :class="memberStateTone(member)">{{ memberStateText(member) }}</span>
+                <button
+                  v-if="memberRetryable(member)"
+                  class="retry-link"
+                  type="button"
+                  :disabled="Boolean(retryingMember[member.id])"
+                  :aria-label="t('重试 {name} 的分析', { name: member.name })"
+                  @click="retryMember(member)"
+                >{{ retryingMember[member.id] ? t('重试中...') : t('重试') }}</button>
+                <span
+                  v-if="memberFailureReason(member)"
+                  class="repo-failure"
+                  :title="memberFailureReason(member)"
+                >{{ memberFailureReason(member) }}</span>
               </div>
               <code class="repo-path">{{ member.path }}</code>
               <button class="chip-remove" type="button" :aria-label="t('从 {scope} 移除代码仓 {name}', { scope: scope.name, name: member.name })" @click="askRemoveMember(scope, member)">×</button>
@@ -251,8 +265,12 @@
 
 <script>
 import { locale, t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 
 const README_URL = 'https://github.com/wenxueliu/codeevolution#readme'
+const ACTIVE_RUN_STATES = ['queued', 'running']
+const RETRYABLE_RUN_STATES = ['failed', 'cancelled', 'interrupted']
+const POLL_INTERVAL_MS = 4000
 
 export default {
   data() {
@@ -273,6 +291,8 @@ export default {
       addMemberPath: {},
       addingMember: {},
       runningScope: {},
+      retryingMember: {},
+      liveMessage: '',
       openMenu: null,
       dialog: null,
       toast: null,
@@ -285,6 +305,21 @@ export default {
   computed: {
     locale() {
       return locale.value
+    },
+    loadErrorMessage() {
+      return errorMessage(this.loadError)
+    },
+    activeMemberCount() {
+      let count = 0
+      for (const scope of this.scopes) {
+        for (const member of scope.repositories) {
+          if (ACTIVE_RUN_STATES.includes(member.run_state)) count += 1
+        }
+      }
+      return count
+    },
+    hasActiveRuns() {
+      return this.activeMemberCount > 0
     },
     pathError() {
       if (!this.pathCheck) return ''
@@ -338,18 +373,46 @@ export default {
     },
   },
   async created() {
-    await this.loadRepos()
+    this._loadPromise = null
+    this._lastActiveCount = 0
+    this._unmounted = false
     window.addEventListener('focus', this.onFocusRefresh)
     document.addEventListener('visibilitychange', this.onVisibilityChange)
+    await this.loadRepos()
   },
   beforeUnmount() {
+    this._unmounted = true
     window.removeEventListener('focus', this.onFocusRefresh)
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     clearTimeout(this._toastTimer)
     clearTimeout(this.refreshTimer)
+    clearTimeout(this.pollTimer)
   },
   methods: {
     t,
+    schedulePoll() {
+      clearTimeout(this.pollTimer)
+      this.pollTimer = null
+      if (this._unmounted || !this.hasActiveRuns) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      this.pollTimer = setTimeout(() => {
+        if (!this._unmounted) this.loadRepos()
+      }, POLL_INTERVAL_MS)
+    },
+    announceRunChange() {
+      const count = this.activeMemberCount
+      const previous = this._lastActiveCount || 0
+      this._lastActiveCount = count
+      if (count > 0) {
+        this.liveMessage = count === 1
+          ? this.t('1 个代码仓正在分析')
+          : this.t('{count} 个代码仓正在分析', { count })
+      } else if (previous > 0) {
+        this.liveMessage = this.t('分析已结束，代码仓状态已更新')
+      } else {
+        this.liveMessage = ''
+      }
+    },
     onVisibilityChange() {
       if (document.visibilityState === 'visible') this.loadRepos()
     },
@@ -374,14 +437,43 @@ export default {
       return 'done'
     },
     scopeRunning(scope) {
-      return scope.repositories.some(member => member.run_state === 'running' || member.run_state === 'queued')
+      return scope.repositories.some(member => ACTIVE_RUN_STATES.includes(member.run_state))
     },
     scopePendingMembers(scope) {
       return scope.repositories.filter(member => {
-        if (member.run_state === 'running' || member.run_state === 'queued') return false
-        if (['failed', 'cancelled', 'interrupted'].includes(member.run_state)) return true
+        if (ACTIVE_RUN_STATES.includes(member.run_state)) return false
+        if (RETRYABLE_RUN_STATES.includes(member.run_state)) return true
         return !member.snapshot
       })
+    },
+    memberRetryable(member) {
+      return RETRYABLE_RUN_STATES.includes(member.run_state)
+    },
+    failureStageLabel(stage) {
+      const labels = {
+        queued: '排队',
+        validating: '校验',
+        digest_before: '检查源码',
+        codegraph_init: '初始化 CodeGraph',
+        codegraph_sync: '同步 CodeGraph',
+        digest_after: '复核源码',
+        freezing_graph: '冻结图谱',
+        freezing_sources: '冻结源码',
+        digest_final: '最终校验',
+        analyzing: '分析',
+        publishing: '发布',
+        finished: '完成',
+      }
+      return labels[stage] ? this.t(labels[stage]) : ''
+    },
+    memberFailureReason(member) {
+      if (!RETRYABLE_RUN_STATES.includes(member.run_state)) return ''
+      const attempt = member.attempt || {}
+      const message = String(attempt.error_message || '').trim()
+      const stage = this.failureStageLabel(attempt.stage)
+      if (message) return stage ? this.t('{stage}：{message}', { stage, message }) : message
+      if (stage) return this.t('停在 {stage} 阶段', { stage })
+      return ''
     },
     memberStateText(member) {
       if (member.run_state === 'queued') return this.t('排队中')
@@ -525,27 +617,44 @@ export default {
       } catch { this.showToast(command) }
     },
     async loadRepos() {
+      if (this._loadPromise) return this._loadPromise
+      this._loadPromise = this._fetchRepos().finally(() => { this._loadPromise = null })
+      return this._loadPromise
+    },
+    async _fetchRepos() {
       this.loadingScopes = true
       try {
         const data = await this.$api.get('/api/scopes')
         const scopes = await Promise.all((data.scopes || []).map(async scope => {
           const members = await this.$api.get(`/api/scopes/${encodeURIComponent(scope.id)}/members`)
-          const repositories = (members.members || []).map(member => ({
-            id: member.id,
-            name: member.display_name,
-            path: member.registered_path,
-            index_state: member.status_error ? 'unknown' : (member.index_state || 'ready'),
-            snapshot: member.snapshot || null,
-            run_state: this.runStateOf(member.last_attempt),
-          }))
+          const repositories = (members.members || []).map(member => {
+            const attempt = member.last_attempt || null
+            return {
+              id: member.id,
+              name: member.display_name,
+              path: member.registered_path,
+              index_state: member.status_error ? 'unknown' : (member.index_state || 'ready'),
+              snapshot: member.snapshot || null,
+              run_state: this.runStateOf(attempt),
+              attempt: attempt ? {
+                status: attempt.status || '',
+                stage: attempt.stage || '',
+                completed_at: attempt.completed_at || null,
+                error_message: attempt.error_message || '',
+                snapshot_id: attempt.snapshot_id || null,
+              } : null,
+            }
+          })
           return { id: scope.id, name: scope.name, repositories }
         }))
         this.scopes = scopes
         this.loadError = null
+        this.announceRunChange()
       } catch (error) {
         this.loadError = error
       } finally {
         this.loadingScopes = false
+        this.schedulePoll()
       }
     },
     async preflight() {
@@ -683,6 +792,26 @@ export default {
         this.showToast(this.friendlyError(error, this.t('运行分析失败')))
       } finally {
         this.runningScope[scope.id] = false
+      }
+    },
+    async retryMember(member) {
+      if (!member?.id || this.retryingMember[member.id]) return
+      if (ACTIVE_RUN_STATES.includes(member.run_state)) return
+      this.retryingMember[member.id] = true
+      this.openMenu = null
+      try {
+        const response = await this.$api.request('/api/analysis-runs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_ids: [member.id] }),
+        })
+        const run = response.run || response
+        if (run?.id) window.sessionStorage?.setItem('codeevolution:last-analysis-run-id', run.id)
+        await this.loadRepos()
+        this.showToast(this.t('已提交 {name} 的重试', { name: member.name }))
+      } catch (error) {
+        this.showToast(this.friendlyError(error, this.t('重试分析失败')))
+      } finally {
+        delete this.retryingMember[member.id]
       }
     },
     askRemoveScope(scope) {
@@ -876,6 +1005,9 @@ export default {
 .repo-name-link { color: var(--red-text); text-decoration: none; }
 .repo-name-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .repo-index { font-size: 11px; white-space: nowrap; color: var(--muted); }
+.retry-link { border: 0; background: none; color: var(--red-text); font: inherit; font-size: 11px; line-height: 1.2; padding: 2px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.retry-link:disabled { color: var(--muted); cursor: not-allowed; text-decoration: none; }
+.repo-failure { flex-basis: 100%; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: #8d2437; font-size: 11px; line-height: 1.4; }
 .index-ready { color: #1b6240; }
 .index-no_index { color: #7a4a00; }
 .index-missing, .index-not_git, .index-unknown { color: #8d2437; }

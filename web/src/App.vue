@@ -29,7 +29,7 @@
         <span aria-hidden="true">{{ menuOpen ? '×' : '☰' }}</span>
       </button>
     </nav>
-    <div v-if="menuOpen" class="nav-scrim" aria-hidden="true" @click="menuOpen = false"></div>
+    <div v-if="menuOpen" class="nav-scrim" aria-hidden="true" @click="closeMenu"></div>
     <main class="main">
       <router-view />
     </main>
@@ -77,10 +77,22 @@ export default {
     toggleMenu() {
       this.menuOpen = !this.menuOpen
       if (this.menuOpen) {
+        this._menuTrigger = typeof document !== 'undefined' ? document.activeElement : null
         this.$nextTick(() => this.$el.querySelector('.nav-menu .nav-links a')?.focus())
+      } else {
+        const trigger = this._menuTrigger
+        this._menuTrigger = null
+        this.$nextTick(() => trigger?.focus?.())
       }
     },
-    onKeydown(event) { if (event.key === 'Escape' && this.menuOpen) this.menuOpen = false },
+    closeMenu() {
+      if (!this.menuOpen) return
+      this.menuOpen = false
+      const trigger = this._menuTrigger
+      this._menuTrigger = null
+      this.$nextTick(() => trigger?.focus?.())
+    },
+    onKeydown(event) { if (event.key === 'Escape' && this.menuOpen) this.closeMenu() },
     refreshLocale(event) { this.locale = event?.detail || locale.value },
     refreshNavigationContext(event) {
       this.navigationContext = event?.detail || readNavigationContext()
@@ -105,7 +117,7 @@ export default {
 .nav-links a { color: #aaa; text-decoration: none; font-size: 14px; padding: 6px 0; border-bottom: 2px solid transparent; transition: all 0.2s; }
 .nav-links a:hover, .nav-links a.router-link-active { color: #fff; border-bottom-color: #e94560; }
 .nav-right { display: flex; align-items: center; }
-.nav-repo { color: #e94560; font-size: 13px; font-weight: 600; }
+.nav-repo { color: #e94560; font-size: 13px; font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .llm-settings-button { margin-left: 12px; border: 1px solid #4b4b61; background: transparent; color: #ddd; border-radius: 6px; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
 .locale-button { margin-left: 6px; border: 1px solid #4b4b61; background: transparent; color: #ddd; border-radius: 6px; padding: 6px 9px; cursor: pointer; font-weight: 600; }
 .nav-menu-button { display: none; }

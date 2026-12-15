@@ -1,8 +1,10 @@
 <template>
   <div ref="splitRef" class="call-chain-tree">
-    <div v-if="rootError" class="ct-error">{{ rootError }}</div>
-
-    <div v-else class="ct-layout">
+    <div class="ct-layout">
+      <p v-if="rootError" class="ct-error" role="alert">
+        <span>{{ rootError }}</span>
+        <button type="button" class="ct-retry" @click="retryRoot">{{ t('重试') }}</button>
+      </p>
       <!-- 上方：端点根 + 调用链树 -->
       <section class="ct-column ct-call-chain">
         <div class="ct-column-title">{{ t('后端调用链') }}</div>
@@ -12,8 +14,10 @@
           role="button"
           tabindex="0"
           :title="t('选中端点根，在右侧查看/生成其整体业务规则')"
+          :aria-pressed="selected?.kind === 'root' ? 'true' : 'false'"
           @click="selectRoot"
           @keydown.enter="selectRoot"
+          @keydown.space.prevent="selectRoot"
         >
           <span class="ct-badge ct-badge-method">{{ rootLabel.method }}</span>
           <code class="ct-path">{{ rootLabel.path }}</code>
@@ -21,6 +25,7 @@
         </div>
 
         <el-tree
+          :key="treeKey"
           lazy
           node-key="__key"
           :data="[]"
@@ -108,6 +113,7 @@ import { apiClient } from '../api/apiClient.js'
 import NodeRuleRail from './NodeRuleRail.vue'
 import NodeSourcePanel from './NodeSourcePanel.vue'
 import { t } from '../i18n.js'
+import { errorMessage } from '../api/errors.js'
 
 const props = defineProps({
   repo: { type: String, default: '' },
@@ -128,6 +134,7 @@ let seq = 0
 const rootLoaded = ref(false)
 const rootEmpty = ref(false)
 const rootError = ref('')
+const treeKey = ref(0)
 
 const selected = ref(null) // { kind, identity, title, subtitle, node_type, descriptor, rootMeta }
 const splitRef = ref(null)
@@ -217,7 +224,7 @@ async function loadNode(node, resolve) {
       rootEmpty.value = !payload || !(payload.children || []).length
       resolve(buildNodes(payload, new Set()))
     } catch (err) {
-      rootError.value = err.message || t('加载调用链失败')
+      rootError.value = errorMessage(err, t('加载调用链失败'))
       rootLoaded.value = true
       resolve([])
     }
@@ -233,8 +240,8 @@ async function loadNode(node, resolve) {
   try {
     const payload = await apiClient.get('/api/call-tree/children', params)
     resolve(buildNodes(payload, ancestryIds(node)))
-  } catch {
-    resolve([])
+  } catch (err) {
+    resolve([{ __key: `n${++seq}`, type: 'note', name: t('加载子调用失败：{message}', { message: errorMessage(err) }), leaf: true }])
   }
 }
 
@@ -258,6 +265,13 @@ function selectRoot() {
       node_id: props.label.node_id || '',
     },
   }
+}
+
+function retryRoot() {
+  rootError.value = ''
+  rootLoaded.value = false
+  rootEmpty.value = false
+  treeKey.value += 1
 }
 
 function onNodeClick(data) {
@@ -384,7 +398,8 @@ onUnmounted(stopResize)
 .ct-dim { color: #a0a6b1; font-size: 11px; }
 .ct-note { color: #b98a00; font-size: 11px; background: #fff8e1; border-radius: 4px; padding: 0 5px; }
 .ct-cycle { color: #b98a00; font-size: 10px; background: #fff8e1; border-radius: 4px; padding: 0 4px; }
-.ct-error { color: #c0392b; font-size: 11px; }
+.ct-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; color: #c0392b; font-size: 11px; overflow-wrap: anywhere; }
+.ct-retry { border: 1px solid #cfd3da; background: #fff; color: #333; border-radius: 5px; padding: 3px 9px; font: inherit; cursor: pointer; }
 .ct-rail { padding: 0 10px; }
 .ct-source-rail { padding-left: 10px; }
 :deep(.el-tree-node__content) { height: 26px; }

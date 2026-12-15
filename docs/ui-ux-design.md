@@ -56,7 +56,8 @@ sessionStorage 保存 `codeevolution:last-snapshot-id` / `-member` / `-graph-vie
 | 功能 | 交互 |
 |---|---|
 | 接入服务 / 添加代码仓 | 目标服务下拉（新建服务或已有服务）+ 代码仓绝对路径；blur 预校验路径存在性与 Git 仓库；只保存注册记录，不修改目标仓库（FR-01） |
-| 成员状态 | 每个代码仓独立显示索引就绪/未初始化、快照年龄（含不完整、未提交改动标记）、排队中/分析中/失败/已取消/已中断；失败或未分析的仓库进入「待分析」 |
+| 成员状态 | 每个代码仓独立显示索引就绪/未初始化、快照年龄（含不完整、未提交改动标记）、排队中/分析中/失败/已取消/已中断；失败/取消/中断的行内显示阶段与截断后的失败原因，并提供该仓库的「重试」；失败或未分析的仓库进入「待分析」 |
+| 运行中刷新 | 任意成员处于排队中/分析中时，页面每 4 秒轮询并在全部结束后自动停止（页面隐藏时暂停，重新可见/聚焦时刷新）；状态变化通过 `aria-live` 播报；卸载时清理定时器 |
 | 下一步 | 无代码仓 → 添加代码仓；有待分析成员 → 运行分析（仅提交待分析成员）；全部有快照 → 查看证据（主）+ 重新分析（次） |
 | 证据与移除 | 有快照的代码仓名即证据链接（`/repo/<member>?snapshot_id=`）；移除代码仓/服务均走应用内对话框并提供撤销 toast |
 
@@ -64,7 +65,7 @@ sessionStorage 保存 `codeevolution:last-snapshot-id` / `-member` / `-graph-vie
 
 ## 5. Snapshots（`/snapshots`，分析控制台）
 
-- **Run 卡片**（`data-testid: analysis-run`）：状态徽章 `.status-{pending|queued|running|completed|partial|failed|cancelled|unchanged}`、进度条、取消 Run、失败成员数与"重试失败成员"按钮。活跃 Run 用 `setInterval` 轮询，`beforeUnmount` 清理。
+- **Run 卡片**（`data-testid: analysis-run`）：状态徽章 `.status-{pending|queued|running|completed|partial|failed|cancelled|unchanged}`、进度条、取消 Run、失败成员数与"重试失败成员"按钮。活跃 Run 用递归 `setTimeout` 轮询，`beforeUnmount` 清理；瞬时失败保留轮询并按退避重试，404 才清除最近 Run ID；操作类错误内联展示，不替换整页。
 - **成员选择表**：全选 checkbox（支持 indeterminate）、成员级选择（跨会话记忆选择）、"已发布/未解析"状态、"检查改动"（`change-status`，FR-11 四态：unchanged / source_changed / unparsed / check_failed）、"查看知识"链接。
 - **创建当前 View / 查看跨仓图谱**：以选中成员的 current Snapshot 组合创建（FR-06）。
 - 部分成功（Run `partial`）时，已发布成员立即可用，不等待全部成员完成。
@@ -97,7 +98,7 @@ sessionStorage 保存 `codeevolution:last-snapshot-id` / `-member` / `-graph-vie
 - **目录态**：已固定/临时 View 列表（el-card），显示快照完整性（含不可用成员时警示）、成员数 tooltip、"查看 View"；空态引导去 Snapshots 创建。
 - **详情态**：
   - 概要（el-descriptions）：View ID、成员、digest。
-  - 未生成 artifact 时展示 el-result + "生成拓扑"按钮 + artifact job 轮询；不因打开页面隐式创建任务。
+  - 未生成 artifact 时展示 el-result + "生成拓扑"按钮 + artifact job 递归 `setTimeout` 轮询；切换 View 或卸载时停止轮询并丢弃过期响应；不因打开页面隐式创建任务。
   - 服务拓扑 SVG（TopologyGraph：rect 节点 + 箭头边，按 edge-kind/message/grpc/resource 配色）。
   - 服务边表：调用方 → 目标、类型、置信度、证据（el-collapse 手风琴）；候选/歧义/Scope 外边界/资源依赖单独呈现。
   - 影响与流程：起始 API 表单 → 下游/上游 el-tag、静态流程图。
